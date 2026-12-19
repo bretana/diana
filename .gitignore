@@ -1,0 +1,7 @@
+node_modules/
+.devdata/
+.clasprc.json
+.clasp.json
+.env
+*.local.*
+.DS_Store

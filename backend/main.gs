@@ -1,0 +1,75 @@
+/**
+ * Diana — router Web App.
+ * Semua request: POST, body JSON {key, action, data}. Content-Type text/plain (tanpa CORS preflight).
+ * Response selalu {ok, data?, error?, notify?}.
+ */
+var DIANA_VERSION = '0.1.0';
+
+function doGet() {
+  // Tidak membocorkan apa pun.
+  return json_({ ok: true, data: { name: 'Diana' } });
+}
+
+function doPost(e) {
+  Repo.resetRequestCache();
+  var body;
+  try {
+    body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+  } catch (err) {
+    return json_({ ok: false, error: 'bad_request' });
+  }
+  if (!body || typeof body !== 'object') return json_({ ok: false, error: 'bad_request' });
+
+  // Webhook Telegram (tanpa key; divalidasi di Telegram.handleUpdate)
+  if (body.update_id !== undefined) return Telegram.handleUpdate(body, e);
+
+  var apiKey = PropertiesService.getScriptProperties().getProperty('API_KEY');
+  if (!apiKey || typeof body.key !== 'string' || !safeEqual_(body.key, apiKey)) {
+    return json_({ ok: false, error: 'unauthorized' });
+  }
+
+  var action = String(body.action || '');
+  var route = ROUTES_[action];
+  if (!route) return json_({ ok: false, error: 'unknown_action' });
+
+  try {
+    var data = body.data && typeof body.data === 'object' ? body.data : {};
+    var result = route.write ? withLock_(function () { return route.fn(data); }) : route.fn(data);
+    if (route.write) Repo.readCacheBust();
+    result = result || {};
+    return json_({ ok: true, data: result.data === undefined ? null : result.data, notify: result.notify || null });
+  } catch (err) {
+    if (!err.userMessage) Repo.logError(action, err);
+    return json_({ ok: false, error: err.userMessage || 'server_error' });
+  }
+}
+
+var ROUTES_ = {
+  'ping': { fn: function () { return Api.ping(); } },
+  'capture': { write: true, fn: function (d) { return Api.capture(d); } },
+  'bootstrap': { fn: function (d) { return Api.bootstrap(d); } },
+  'tx.list': { fn: function (d) { return Api.txList(d); } },
+  'tx.create': { write: true, fn: function (d) { return Api.txCreate(d, 'manual'); } },
+  'raw.list': { fn: function (d) { return Api.rawList(d); } },
+  'parser.test': { fn: function (d) { return Api.parserTest(d); } },
+  'account.upsert': { write: true, fn: function (d) { return Api.accountUpsert(d); } },
+  'settings.get': { fn: function () { return { data: Repo.settings() }; } },
+  'settings.update': { write: true, fn: function (d) { return Api.settingsUpdate(d); } }
+};
+
+function withLock_(fn) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) throw Repo.userError('busy');
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function safeEqual_(a, b) {
+  if (a.length !== b.length) return false;
+  var diff = 0;
+  for (var i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}

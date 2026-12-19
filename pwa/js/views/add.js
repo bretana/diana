@@ -1,0 +1,126 @@
+import { call, errorText } from '../api.js';
+import { rp, rpShort, esc, localInputValue, fromLocalInput } from '../format.js';
+import { $, $$, toast, catMap } from '../ui.js';
+
+/** Input manual: nominal → kategori → simpan (≤ 3 tap). Akun default Dompet Tunai. */
+export async function render(el, ctx) {
+  const b = ctx.boot || await ctx.refresh(false);
+  const cats = catMap(b);
+  const s = { amount: 0, direction: 'out', category_id: '', account_id: 'cash', merchant: '', note: '', when: '', showAll: false, saving: false };
+
+  const usage = b.category_usage || {};
+  const sortedCats = (kind) => b.categories.filter((c) => c.kind === kind)
+    .sort((x, y) => (usage[y.id] || 0) - (usage[x.id] || 0) || x.order - y.order);
+
+  el.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between">
+      <a href="#/home" class="btn ghost" style="width:auto">✕ Batal</a>
+      <strong>Catat transaksi</strong><span style="width:70px"></span>
+    </div>
+    <div class="seg" id="dir"><button data-d="out" aria-pressed="true">Keluar</button><button data-d="in" aria-pressed="false">Masuk</button></div>
+    <div class="amount-display num zero" id="amt">Rp0</div>
+    <div id="quick" class="chips scroll" style="margin:8px -16px 4px"></div>
+    <div class="keypad" id="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-k="${n}">${n}</button>`).join('')}
+      <button data-k="000">000</button><button data-k="0">0</button><button data-k="del" aria-label="Hapus">⌫</button></div>
+    <h2 class="section">Kategori</h2>
+    <div class="chips" id="cats"></div>
+    <h2 class="section">Detail (opsional)</h2>
+    <label class="field"><span>Akun</span><select class="input" id="acc">${b.accounts.filter((a) => a.active).map((a) => `<option value="${esc(a.id)}" ${a.id === 'cash' ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+    <label class="field"><span>Keterangan / merchant</span><input class="input" id="merchant" maxlength="80" placeholder="mis. Parkir kantor" autocomplete="off"></label>
+    <label class="field"><span>Waktu</span><input class="input" id="when" type="datetime-local" value="${localInputValue()}"></label>
+    <label class="field"><span>Catatan</span><input class="input" id="note" maxlength="300" autocomplete="off"></label>
+    <button class="btn" id="save" disabled>Simpan</button>`;
+
+  const amtEl = $('#amt', el);
+  const saveBtn = $('#save', el);
+
+  const paintAmount = () => {
+    amtEl.textContent = rp(s.amount);
+    amtEl.classList.toggle('zero', !s.amount);
+    saveBtn.disabled = !s.amount || !s.category_id || s.saving;
+  };
+
+  const paintCats = () => {
+    const list = sortedCats(s.direction === 'in' ? 'income' : 'expense');
+    const shown = s.showAll ? list : list.slice(0, 8);
+    $('#cats', el).innerHTML = shown.map((c) => `<button class="chip" data-c="${esc(c.id)}" aria-pressed="${c.id === s.category_id}">${esc(c.icon)} ${esc(c.name)}</button>`).join('') +
+      (!s.showAll && list.length > 8 ? '<button class="chip" data-more="1">Lainnya…</button>' : '');
+    paintAmount();
+  };
+
+  const paintQuick = () => {
+    const q = (b.quick || []).filter((x) => x.direction === s.direction);
+    $('#quick', el).innerHTML = q.map((x, i) => {
+      const c = cats[x.category_id] || { icon: '•', name: x.category_id };
+      return `<button class="chip" data-q="${i}">${esc(c.icon)} ${esc(x.merchant_raw || c.name)} ${rpShort(x.amount)}</button>`;
+    }).join('');
+    $('#quick', el).hidden = !q.length;
+  };
+
+  $('#pad', el).addEventListener('click', (e) => {
+    const k = e.target.closest('button')?.dataset.k;
+    if (!k) return;
+    if (k === 'del') s.amount = Math.floor(s.amount / 10);
+    else {
+      const next = Number(String(s.amount || '') + k);
+      if (next <= 999999999999) s.amount = next;
+    }
+    paintAmount();
+  });
+
+  $('#dir', el).addEventListener('click', (e) => {
+    const d = e.target.closest('[data-d]')?.dataset.d;
+    if (!d || d === s.direction) return;
+    s.direction = d;
+    s.category_id = '';
+    $$('#dir button', el).forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.d === d)));
+    paintCats();
+    paintQuick();
+  });
+
+  $('#cats', el).addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    if (btn.dataset.more) { s.showAll = true; paintCats(); return; }
+    s.category_id = btn.dataset.c;
+    paintCats();
+  });
+
+  $('#quick', el).addEventListener('click', (e) => {
+    const i = e.target.closest('[data-q]')?.dataset.q;
+    if (i === undefined) return;
+    const q = (b.quick || []).filter((x) => x.direction === s.direction)[+i];
+    s.amount = q.amount;
+    s.category_id = q.category_id;
+    $('#merchant', el).value = q.merchant_raw || '';
+    if (q.account_id) $('#acc', el).value = q.account_id;
+    s.showAll = true;
+    paintCats();
+  });
+
+  saveBtn.addEventListener('click', async () => {
+    if (saveBtn.disabled) return;
+    s.saving = true;
+    paintAmount();
+    saveBtn.textContent = 'Menyimpan…';
+    try {
+      const tx = await call('tx.create', {
+        amount: s.amount, direction: s.direction, category_id: s.category_id,
+        account_id: $('#acc', el).value, merchant: $('#merchant', el).value.trim(),
+        note: $('#note', el).value.trim(), occurred_at: fromLocalInput($('#when', el).value)
+      });
+      const c = cats[tx.category_id];
+      toast(`✓ ${rp(tx.amount)} · ${c ? c.name : tx.category_id}`);
+      ctx.refresh(true).catch(() => {});
+      ctx.go('home');
+    } catch (e) {
+      toast(errorText(e));
+      s.saving = false;
+      saveBtn.textContent = 'Simpan';
+      paintAmount();
+    }
+  });
+
+  paintCats();
+  paintQuick();
+}

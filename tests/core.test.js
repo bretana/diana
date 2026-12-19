@@ -1,0 +1,178 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadCore } = require('../tools/gas-mock');
+const F = require('./fixtures/notifications');
+
+const core = loadCore();
+const { DianaParse, DianaUtil, DianaSchema, DianaPeriod, DianaCategorize, DianaTx, DianaTelegram } = core;
+const plain = o => JSON.parse(JSON.stringify(o));
+
+const accounts = DianaSchema.seed.accounts.map(a => Object.assign({ active: true }, a));
+const settings = Object.assign({}, DianaSchema.seed.settings);
+const ctx = { accounts, settings };
+const parse = n => plain(DianaParse.parse(n, ctx));
+
+test('nominal: format umum', () => {
+  const cases = [
+    ['Bayar Rp25.000', 25000], ['Bayar Rp 25.000,00', 25000], ['Bayar Rp1.250.000', 1250000],
+    ['Bayar IDR 25,000', 25000], ['Bayar Rp. 7.500', 7500], ['Bayar Rp100000', 100000], ['Bayar Rp 25,00', 25]
+  ];
+  for (const [text, expected] of cases) assert.equal(DianaParse.parseAmount(text).amount, expected, text);
+});
+
+test('nominal: saldo dipisah dari nominal transaksi', () => {
+  const r = DianaParse.parseAmount('Transfer Rp50.000 ke ANDI berhasil. Sisa saldo Rp1.200.000');
+  assert.equal(r.amount, 50000);
+  assert.equal(r.balance_after, 1200000);
+  // "isi saldo Rp.." bukan saldo akhir
+  assert.equal(DianaParse.parseAmount('Isi saldo Rp100.000 berhasil').amount, 100000);
+});
+
+test('status', () => {
+  assert.equal(DianaParse.detectStatus('Transfer Rp500.000 ke BUDI sedang diproses').status, 'pending');
+  assert.equal(DianaParse.detectStatus('Transfer berhasil').status, 'success');
+  assert.equal(DianaParse.detectStatus('Transaksi gagal').status, 'failed');
+  assert.equal(DianaParse.detectStatus('Permintaan berhasil diproses').status, 'success');
+  const none = DianaParse.detectStatus('Debit Rp25.000 QRIS');
+  assert.equal(none.status, 'success');
+  assert.equal(none.explicit, false);
+});
+
+test('arah', () => {
+  assert.equal(parse(F.F1).direction, 'out');
+  assert.equal(parse(F.F2).direction, 'out');
+  assert.equal(parse(F.F12).direction, 'in');
+  assert.equal(parse(F.F15).direction, 'in');
+  assert.equal(parse(F.F11).direction, 'out');
+  // "Terima kasih" tidak dianggap uang masuk
+  assert.equal(DianaParse.detectDirection('', 'Pembayaran Rp10.000 berhasil. Terima kasih').direction, 'out');
+  // konflik: diputuskan dari judul, tetap ditandai
+  const f5 = parse(F.F5);
+  assert.equal(f5.direction, 'in');
+  assert.equal(f5.direction_conflict, true);
+});
+
+test('merchant', () => {
+  assert.equal(parse(F.F1).merchant_raw, 'KOPI SEJAHTERA');
+  assert.equal(parse(F.F13).merchant_raw, 'TOKO ELEKTRONIK');
+  assert.equal(parse(F.F11).merchant_raw, 'BUDI');
+  assert.equal(parse(F.F12).merchant_raw, 'PT CONTOH JAYA GAJI');
+  assert.equal(parse(F.F15).merchant_raw, 'TOKO ONLINE');
+  assert.equal(DianaUtil.normalizeMerchant('QRIS PT. Kopi  Sejahtera!'), 'KOPI SEJAHTERA');
+});
+
+test('filter OTP & promo', () => {
+  assert.equal(parse(F.F8).kind, 'ignored');
+  assert.equal(parse(F.F9).kind, 'ignored');
+  assert.equal(parse({ source_app: 'myBCA', title: 'Info', body: 'Selamat datang di myBCA' }).kind, 'ignored');
+});
+
+test('akun dari source_app; myBCA kartu kredit -> bca_cc', () => {
+  assert.equal(parse(F.F1).account_id, 'bca');
+  assert.equal(parse(F.F2).account_id, 'bca');
+  assert.equal(parse(F.F13).account_id, 'kredivo');
+  const cc = parse({ source_app: 'myBCA', title: 'Transaksi Kartu Kredit', body: 'Pembelian dengan Kartu Kredit Rp150.000 di TOKO A berhasil' });
+  assert.equal(cc.account_id, 'bca_cc');
+  assert.equal(cc.direction, 'out');
+});
+
+test('app konteks & Shopee berperan ganda', () => {
+  assert.equal(parse(F.F6).kind, 'context');
+  assert.equal(parse({ source_app: 'Shopee', title: 'Pesanan', body: 'Pembayaran Rp80.000 untuk pesanan berhasil' }).kind, 'context');
+  const sp = parse({ source_app: 'Shopee', title: 'ShopeePay', body: 'Pembayaran ShopeePay Rp80.000 berhasil' });
+  assert.equal(sp.kind, 'transaction');
+  assert.equal(sp.account_id, 'shopeepay');
+});
+
+test('app tidak terdaftar & nominal tak terbaca -> failed', () => {
+  assert.equal(parse({ source_app: 'BankX', title: 't', body: 'Bayar Rp10.000 berhasil' }).reason, 'unknown_app');
+  const r = parse({ source_app: 'Jago', title: 'Info', body: 'Saldo kamu Rp200.000' });
+  assert.equal(r.kind, 'failed');
+  assert.equal(r.reason, 'no_amount');
+});
+
+test('tipe khusus', () => {
+  assert.equal(parse(F.F4).type_hint, 'transfer_internal');
+  assert.equal(parse(F.F4).counterpart_hint, 'gopay');
+  assert.equal(parse(F.F14).type_hint, 'transfer_internal');
+  assert.equal(parse(F.F14).counterpart_hint, 'kredivo');
+  assert.equal(parse(F.F15).type_hint, 'refund');
+  assert.equal(parse({ source_app: 'Jago', title: 'Biaya', body: 'Biaya admin Rp2.500 telah didebit' }).type_hint, 'fee');
+  assert.equal(parse({ source_app: 'myBCA', title: 'Tarik', body: 'Tarik tunai Rp500.000 berhasil' }).counterpart_hint, 'cash');
+  assert.equal(parse(F.F10).status, 'pending');
+});
+
+test('nominal ketikan (manual/Telegram)', () => {
+  const cases = [['25000', 25000], ['25.000', 25000], ['2rb', 2000], ['100k', 100000], ['1,5jt', 1500000],
+    ['1.5jt', 1500000], ['1.500rb', 1500000], ['Rp 25.000,00', 25000], ['abc', null], ['0', null]];
+  for (const [t, e] of cases) assert.equal(DianaUtil.parseAmountText(t), e, t);
+});
+
+test('Telegram: format pesan lama', () => {
+  assert.deepEqual(plain(DianaTelegram.parseMessage('ngopi 25000', accounts)), { account_id: 'cash', description: 'ngopi', amount: 25000 });
+  assert.deepEqual(plain(DianaTelegram.parseMessage('parkir 2rb', accounts)), { account_id: 'cash', description: 'parkir', amount: 2000 });
+  assert.deepEqual(plain(DianaTelegram.parseMessage('gopay parkir 5000', accounts)), { account_id: 'gopay', description: 'parkir', amount: 5000 });
+  assert.deepEqual(plain(DianaTelegram.parseMessage('bensin 100 k', accounts)), { account_id: 'cash', description: 'bensin', amount: 100000 });
+  assert.equal(DianaTelegram.parseMessage('ngopi', accounts).error, 'no_amount');
+});
+
+test('kategorisasi: keyword, gaji, default, tipe sistem', () => {
+  const kctx = { settings, keywordRules: DianaSchema.seed.keywordRules };
+  assert.equal(DianaCategorize.categorize({ type: 'expense', direction: 'out', merchant_norm: 'SPBU PERTAMINA 34', text: '' }, kctx).category_id, 'bensin');
+  assert.equal(DianaCategorize.categorize({ type: 'expense', direction: 'out', merchant_norm: 'NGOPI', text: '' }, kctx).confidence, 0.75);
+  const d = DianaCategorize.categorize({ type: 'expense', direction: 'out', merchant_norm: 'KOPI SEJAHTERA', text: '' }, kctx);
+  assert.equal(d.category_id, 'lain');
+  assert.equal(d.confidence, 0.2);
+  assert.equal(DianaCategorize.categorize({ type: 'income', direction: 'in', amount: 8500000, merchant_norm: 'CONTOH JAYA GAJI', text: '' }, kctx).category_id, 'gaji');
+  assert.equal(DianaCategorize.categorize({ type: 'transfer_internal', direction: 'out' }, kctx).category_id, 'transfer_internal');
+  // "BP" sebagai kata utuh, bukan bagian kata lain
+  assert.equal(DianaCategorize.categorize({ type: 'expense', direction: 'out', merchant_norm: 'BPJS KESEHATAN', text: '' }, kctx).category_id, 'lain');
+});
+
+test('periode fallback tanggal 25', () => {
+  const a = DianaPeriod.fallbackFor('2026-12-20T09:00:00+07:00', 25);
+  assert.equal(a.id, 'P2026-11');
+  assert.equal(a.label, '25 Nov – 24 Des');
+  const b = DianaPeriod.fallbackFor('2026-12-25T00:00:00+07:00', 25);
+  assert.equal(b.id, 'P2026-12');
+  assert.equal(b.label, '25 Des – 24 Jan');
+  assert.equal(b.days, 31);
+  // 24 Des 23:59 WIB = 16:59 UTC -> masih periode November
+  assert.equal(DianaPeriod.fallbackFor('2026-12-24T16:59:00Z', 25).id, 'P2026-11');
+  assert.equal(DianaPeriod.fallbackFor('2027-01-10T10:00:00+07:00', 25).id, 'P2026-12');
+  assert.deepEqual(plain(DianaPeriod.progress(b, '2026-12-30T10:00:00+07:00')), { day: 6, days: 31, remaining: 26 });
+});
+
+test('build transaksi: integer rupiah & flag pengeluaran besar', () => {
+  const base = { id: 'tx_1', now: '2026-12-20T10:00:00+07:00', direction: 'out', type: 'expense', source: 'manual', confidence: 1 };
+  assert.throws(() => DianaTx.build(Object.assign({}, base, { amount: 2500.5 }), settings));
+  assert.throws(() => DianaTx.build(Object.assign({}, base, { amount: -1 }), settings));
+  const big = DianaTx.build(Object.assign({}, base, { amount: 1000000 }), settings);
+  assert.equal(big.is_large_oneoff, true);
+  assert.equal(big.exclude_from_avg, true);
+  assert.equal(big.period_id, 'P2026-11');
+  assert.equal(big.status, 'confirmed');
+});
+
+test('ringkasan & saldo seharusnya (aset dan utang)', () => {
+  const period = DianaPeriod.fallbackFor('2026-12-26T10:00:00+07:00', 25);
+  const mk = (o) => Object.assign({ period_id: period.id, status: 'confirmed', occurred_at: '2026-12-26T09:00:00+07:00' }, o);
+  const txs = [
+    mk({ account_id: 'cash', direction: 'out', type: 'expense', amount: 25000, category_id: 'makan' }),
+    mk({ account_id: 'bca', direction: 'in', type: 'income', amount: 8500000, category_id: 'gaji' }),
+    mk({ account_id: 'bca', direction: 'out', type: 'transfer_internal', amount: 100000, category_id: 'transfer_internal' }),
+    mk({ account_id: 'kredivo', direction: 'out', type: 'expense', amount: 300000, category_id: 'lain' }),
+    mk({ account_id: 'cash', direction: 'out', type: 'expense', amount: 99000, category_id: 'makan', status: 'pending' }),
+    mk({ account_id: 'dana', direction: 'in', type: 'refund', amount: 5000, category_id: 'makan' })
+  ];
+  const s = plain(DianaTx.summary(txs, period, '2026-12-26T12:00:00+07:00'));
+  assert.equal(s.out, 25000 + 300000 - 5000);
+  assert.equal(s.in, 8500000);
+  assert.equal(s.pending, 1);
+  assert.equal(s.top_categories[0].category_id, 'lain');
+  const cash = { id: 'cash', opening_balance: 200000, opening_date: '2026-12-01T00:00:00+07:00', is_liability: false };
+  assert.equal(DianaTx.expectedBalance(cash, txs), 175000);
+  const kred = { id: 'kredivo', opening_balance: 1000000, opening_date: '2026-12-01T00:00:00+07:00', is_liability: true };
+  assert.equal(DianaTx.expectedBalance(kred, txs), 1300000);
+});

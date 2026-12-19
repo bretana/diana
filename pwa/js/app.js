@@ -1,0 +1,163 @@
+import { isConfigured } from './store.js';
+import { bootstrap, errorText } from './api.js';
+import { hasPin, verifyPin, pinLength, markHidden, shouldRelock, clearHidden, lockoutRemaining } from './pin.js';
+import { $, $$, toast } from './ui.js';
+import * as home from './views/home.js';
+import * as txlist from './views/txlist.js';
+import * as add from './views/add.js';
+import * as raw from './views/raw.js';
+import * as more from './views/more.js';
+import * as accounts from './views/accounts.js';
+import * as setup from './views/setup.js';
+import * as soon from './views/soon.js';
+
+const ROUTES = {
+  home: home, tx: txlist, add: add, raw: raw, more: more, accounts: accounts, setup: setup,
+  review: soon, budget: soon, health: soon, parser: soon
+};
+const TABS = { home: 'home', tx: 'tx', review: 'review', budget: 'budget', more: 'more', raw: 'more', accounts: 'more', health: 'more', parser: 'more' };
+
+const state = {
+  boot: null,
+  syncing: false,
+  syncError: null,
+  locked: false,
+  listeners: new Set()
+};
+
+export const ctx = {
+  get boot() { return state.boot; },
+  get syncError() { return state.syncError; },
+  go(path) { location.hash = '#/' + path; },
+  async refresh(fresh = true) {
+    state.syncing = true;
+    try {
+      state.boot = await bootstrap({ fresh });
+      state.syncError = null;
+    } catch (e) {
+      state.syncError = errorText(e);
+      throw e;
+    } finally {
+      state.syncing = false;
+      updateBadge();
+    }
+    return state.boot;
+  },
+  setBoot(b) { state.boot = b; updateBadge(); },
+  onChange(fn) { state.listeners.add(fn); return () => state.listeners.delete(fn); }
+};
+
+function setupDone() { return isConfigured() && hasPin() && localStorage.getItem('diana.setupDone') === '1'; }
+
+function currentRoute() {
+  const [name, ...rest] = location.hash.replace(/^#\/?/, '').split('/');
+  return { name: name || 'home', params: rest };
+}
+
+let renderSeq = 0;
+async function render() {
+  if (state.locked) return;
+  let { name, params } = currentRoute();
+  if (!setupDone() && name !== 'setup') { location.replace('#/setup'); return; }
+  const view = ROUTES[name] || home;
+  const appEl = $('#app');
+  const tabbar = $('#tabbar');
+  tabbar.hidden = name === 'setup' || name === 'add';
+  $$('a', tabbar).forEach((a) => a.classList.toggle('active', a.dataset.tab === TABS[name]));
+  const seq = ++renderSeq;
+  appEl.innerHTML = '';
+  window.scrollTo(0, 0);
+  try {
+    await view.render(appEl, ctx, { name, params, isCurrent: () => seq === renderSeq });
+  } catch (e) {
+    console.error(e);
+    appEl.innerHTML = `<div class="empty">Ada masalah: ${errorText(e)}</div>`;
+  }
+}
+
+function updateBadge() {
+  const n = state.boot?.summary?.needs_review || 0;
+  const b = $('#reviewBadge');
+  b.hidden = !n;
+  b.textContent = n > 99 ? '99+' : String(n);
+}
+
+// ---------------------------------------------------------------- kunci PIN
+function lockAfterSec() {
+  const v = parseInt(state.boot?.settings?.pin_lock_after_sec, 10);
+  return Number.isFinite(v) && v > 0 ? v : 300;
+}
+
+function showLock() {
+  if (!hasPin()) return Promise.resolve();
+  state.locked = true;
+  const el = $('#lock');
+  const len = pinLength();
+  let entered = '';
+  let timer = null;
+  el.hidden = false;
+  el.innerHTML = `<h1>Diana</h1><p id="lockMsg">Masukkan PIN</p>
+    <div class="dots" id="lockDots">${'<i></i>'.repeat(len)}</div>
+    <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-k="${n}">${n}</button>`).join('')}
+    <span></span><button data-k="0">0</button><button data-k="del" aria-label="Hapus">⌫</button></div>`;
+  const dots = $('#lockDots', el);
+  const msg = $('#lockMsg', el);
+  const paint = () => $$('i', dots).forEach((d, i) => d.classList.toggle('on', i < entered.length));
+  const lockoutTick = () => {
+    const r = lockoutRemaining();
+    if (r > 0) { msg.textContent = `Terlalu banyak salah. Coba lagi dalam ${r} dtk.`; timer = setTimeout(lockoutTick, 1000); }
+    else { msg.textContent = 'Masukkan PIN'; timer = null; }
+  };
+  if (lockoutRemaining() > 0) lockoutTick();
+
+  return new Promise((resolve) => {
+    el.onclick = async (e) => {
+      const k = e.target.closest('button')?.dataset.k;
+      if (!k || lockoutRemaining() > 0) return;
+      if (k === 'del') { entered = entered.slice(0, -1); paint(); return; }
+      if (entered.length >= len) return;
+      entered += k;
+      paint();
+      if (entered.length < len) return;
+      const res = await verifyPin(entered);
+      if (res.ok) {
+        state.locked = false;
+        el.hidden = true;
+        el.innerHTML = '';
+        clearTimeout(timer);
+        clearHidden();
+        resolve();
+        return;
+      }
+      entered = '';
+      dots.classList.remove('shake');
+      void dots.offsetWidth;
+      dots.classList.add('shake');
+      paint();
+      if (res.lockout) lockoutTick();
+      else msg.textContent = `PIN salah. Sisa ${res.remaining} percobaan.`;
+    };
+  });
+}
+
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'hidden') { markHidden(); return; }
+  if (setupDone() && !state.locked && shouldRelock(lockAfterSec())) {
+    await showLock();
+    render();
+  }
+  clearHidden();
+});
+
+window.addEventListener('hashchange', render);
+
+async function start() {
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+  if (setupDone()) await showLock();
+  render();
+}
+
+window.addEventListener('diana:toast', (e) => toast(e.detail));
+start();
