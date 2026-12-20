@@ -5,13 +5,18 @@ Google Sheets; tampilan berupa PWA di GitHub Pages (https://bretana.github.io/di
 PRD lengkap ada pada pemilik (tidak di repo publik); minta pemilik menempelkannya bila perlu detail.
 
 ## Status
-- **Fase 0 (fondasi & penangkapan): kode selesai & ter-deploy ke GitHub Pages.** Belum: setup Apps Script di akun
-  Google pemilik, Shortcuts di iPhone, token Telegram baru, dan uji acceptance di iPhone asli.
+- **Fase 0 (fondasi & penangkapan): kode selesai & ter-deploy ke GitHub Pages.**
+- **Bagian A (Apps Script) & E (Telegram) dari `docs/setup-guide.md` SUDAH selesai**: spreadsheet "Diana" dibuat,
+  `dist/Code.gs` ter-deploy, `setup()`/`showApiKey()` jalan, Web App dideploy (Execute as Me / Anyone) dan
+  Script Properties (`API_KEY`, `SPREADSHEET_ID`, `WEBAPP_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`)
+  terisi; webhook Telegram ter-set dan sudah dites manual (`ngopi 25000` berhasil dibalas bot).
+- Belum: pasang PWA + Shortcuts di iPhone asli (bagian C & D), dan uji acceptance di iPhone asli.
 - Jangan mulai Fase 1 sebelum acceptance Fase 0 lulus dan pemilik konfirmasi.
 
-## Langkah berikutnya (butuh browser pemilik)
-Ikuti `docs/setup-guide.md` bagian A (Apps Script: tempel `dist/Code.gs`, jalankan `setup()`, `showApiKey()`,
-deploy Web App "Execute as Me / Anyone", isi Script Property `WEBAPP_URL`), lalu E (Telegram).
+## Langkah berikutnya
+Ikuti `docs/setup-guide.md` bagian C (pasang PWA di iPhone via Safari → Add to Home Screen, isi URL Web App +
+API key dari PWA wizard) lalu D (`docs/shortcuts-guide.md`, iOS Shortcuts). Ini butuh iPhone fisik pemilik,
+bukan Chrome.
 - Jangan menyalin API key / token ke chat, commit, atau URL. Biarkan pemilik yang menyalinnya ke PWA & Shortcut.
 - Layar izin Google ("Allow") dan BotFather dikerjakan pemilik sendiri.
 
