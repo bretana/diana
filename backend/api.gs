@@ -69,8 +69,8 @@ var Api = (function () {
     } else if (result.kind === 'failed') {
       raw.parse_status = 'failed';
       notify = result.reason === 'unknown_app'
-        ? '⚠️ App "' + input.source_app + '" belum terdaftar di akun Diana. Cek Raw Inbox.'
-        : '⚠️ Notifikasi dari ' + input.source_app + ' tidak terbaca. Cek Raw Inbox.';
+        ? '⚠️ App "' + input.source_app + '" is not linked to any Diana account. Check the Raw Inbox.'
+        : '⚠️ Couldn\'t read a notification from ' + input.source_app + '. Check the Raw Inbox.';
     } else if (result.kind === 'context') {
       // Fase 1: dicocokkan ke transaksi akun (8.3). Raw tetap tersimpan untuk parse ulang.
       raw.parse_status = 'context_only';

@@ -71,8 +71,8 @@ var DianaSchema = (function () {
 
   // Bagian 4.1. source_apps = nama app persis seperti di Shortcuts (bisa diubah di sheet / nanti di PWA).
   var accounts = [
-    { id: 'bca', name: 'Rekening BCA', type: 'bank', is_liability: false, family: 'BCA', source_apps: 'mBCA,BCA mobile,myBCA' },
-    { id: 'bca_cc', name: 'Kartu Kredit BCA', type: 'credit_card', is_liability: true, family: 'BCA', source_apps: 'myBCA' },
+    { id: 'bca', name: 'BCA Account', type: 'bank', is_liability: false, family: 'BCA', source_apps: 'mBCA,BCA mobile,myBCA' },
+    { id: 'bca_cc', name: 'BCA Credit Card', type: 'credit_card', is_liability: true, family: 'BCA', source_apps: 'myBCA' },
     { id: 'krom', name: 'Krom Bank', type: 'bank', is_liability: false, family: 'KROM', source_apps: 'Krom' },
     { id: 'blu', name: 'blu', type: 'bank', is_liability: false, family: 'BLU', source_apps: 'blu' },
     { id: 'jago', name: 'Bank Jago', type: 'bank', is_liability: false, family: 'JAGO', source_apps: 'Jago' },
@@ -81,30 +81,30 @@ var DianaSchema = (function () {
     { id: 'dana', name: 'DANA', type: 'ewallet', is_liability: false, family: 'DANA', source_apps: 'DANA' },
     { id: 'shopeepay', name: 'ShopeePay', type: 'ewallet', is_liability: false, family: 'SHOPEEPAY', source_apps: 'Shopee' },
     { id: 'kredivo', name: 'Kredivo', type: 'paylater', is_liability: true, family: 'KREDIVO', source_apps: 'Kredivo' },
-    { id: 'cash', name: 'Dompet Tunai', type: 'cash', is_liability: false, family: 'CASH', source_apps: '' }
+    { id: 'cash', name: 'Cash Wallet', type: 'cash', is_liability: false, family: 'CASH', source_apps: '' }
   ];
 
   // Bagian 6.4 [REVISI-BISA]
   var categories = [
-    ['cicilan', 'Cicilan & KPR', 'expense', '🏠'],
-    ['tagihan', 'Tagihan & Utilitas', 'expense', '💡'],
+    ['cicilan', 'Installments & Mortgage', 'expense', '🏠'],
+    ['tagihan', 'Bills & Utilities', 'expense', '💡'],
     ['transport', 'Transport', 'expense', '🚌'],
-    ['bensin', 'Bensin', 'expense', '⛽'],
-    ['makan', 'Makan & Minum', 'expense', '🍜'],
-    ['belanja_pribadi', 'Belanja Pribadi & Toiletries', 'expense', '🧴'],
-    ['hiburan', 'Hiburan', 'expense', '🎬'],
-    ['tabungan', 'Tabungan & Masa Depan', 'expense', '🌱'],
-    ['keluarga', 'Keluarga & Sosial', 'expense', '👨‍👩‍👧'],
-    ['kesehatan', 'Kesehatan', 'expense', '💊'],
-    ['biaya_bank', 'Biaya Bank', 'expense', '🏦'],
-    ['transfer_orang', 'Transfer ke Orang', 'expense', '↗️'],
-    ['lain', 'Lain-lain', 'expense', '📦'],
-    ['gaji', 'Gaji', 'income', '💼'],
+    ['bensin', 'Fuel', 'expense', '⛽'],
+    ['makan', 'Food & Drinks', 'expense', '🍜'],
+    ['belanja_pribadi', 'Personal Shopping & Toiletries', 'expense', '🧴'],
+    ['hiburan', 'Entertainment', 'expense', '🎬'],
+    ['tabungan', 'Savings & Future', 'expense', '🌱'],
+    ['keluarga', 'Family & Social', 'expense', '👨‍👩‍👧'],
+    ['kesehatan', 'Health', 'expense', '💊'],
+    ['biaya_bank', 'Bank Fees', 'expense', '🏦'],
+    ['transfer_orang', 'Transfers to People', 'expense', '↗️'],
+    ['lain', 'Other', 'expense', '📦'],
+    ['gaji', 'Salary', 'income', '💼'],
     ['freelance', 'Freelance', 'income', '🧑‍💻'],
     ['cashback', 'Cashback', 'income', '🎁'],
-    ['hadiah', 'Hadiah/Lainnya', 'income', '✨'],
-    ['transfer_internal', 'Transfer Internal', 'system', '🔁'],
-    ['penyesuaian', 'Penyesuaian', 'system', '⚖️']
+    ['hadiah', 'Gifts & Other', 'income', '✨'],
+    ['transfer_internal', 'Internal Transfer', 'system', '🔁'],
+    ['penyesuaian', 'Adjustment', 'system', '⚖️']
   ].map(function (c, i) {
     return { id: c[0], name: c[1], kind: c[2], icon: c[3], order: i + 1, active: true };
   });
@@ -122,7 +122,11 @@ var DianaSchema = (function () {
     ['VAPE', 'belanja_pribadi', 50, 'word'],
     // minimarket: prioritas rendah agar keyword produk yang lebih spesifik menang
     ['INDOMARET', 'belanja_pribadi', 20, 'contains'], ['ALFAMART', 'belanja_pribadi', 20, 'contains'],
-    ['PLN', 'tagihan', 60, 'word'], ['TOKEN', 'tagihan', 40, 'word']
+    ['PLN', 'tagihan', 60, 'word'], ['TOKEN', 'tagihan', 40, 'word'],
+    // English words for entries typed in Telegram / manual input
+    ['PARKING', 'transport', 50, 'word'], ['FUEL', 'bensin', 60, 'word'], ['PETROL', 'bensin', 60, 'word'],
+    ['COFFEE', 'makan', 50, 'word'], ['LUNCH', 'makan', 50, 'word'], ['DINNER', 'makan', 50, 'word'],
+    ['BREAKFAST', 'makan', 50, 'word']
   ].map(function (k) { return { keyword: k[0], category_id: k[1], priority: k[2], match: k[3] }; });
 
   // Bagian 6.13 (+ beberapa key tambahan agar daftar kata bisa diubah tanpa deploy ulang)
@@ -140,7 +144,7 @@ var DianaSchema = (function () {
     context_match_window_sec: '300',
     pending_timeout_min: '30',
     review_reminder_time: '21:00',
-    reconcile_day: 'Minggu',
+    reconcile_day: 'Sunday',
     silence_days: '4',
     pin_lock_after_sec: '300',
     telegram_enabled: 'true',
@@ -148,6 +152,20 @@ var DianaSchema = (function () {
     notify_confirm: 'false',
     ignore_words: 'OTP,kode verifikasi,jangan berikan,promo,diskon,voucher,cashback hingga,s.d.,login,perangkat baru',
     context_apps: 'Gojek,Grab,Tokopedia,Shopee'
+  };
+
+  // Seed names from before the UI switched to English. setup() renames a row only while its name
+  // still equals the old seed name, so names the owner edited are kept.
+  var legacyNames = {
+    accounts: { bca: 'Rekening BCA', bca_cc: 'Kartu Kredit BCA', cash: 'Dompet Tunai' },
+    categories: {
+      cicilan: 'Cicilan & KPR', tagihan: 'Tagihan & Utilitas', bensin: 'Bensin', makan: 'Makan & Minum',
+      belanja_pribadi: 'Belanja Pribadi & Toiletries', hiburan: 'Hiburan', tabungan: 'Tabungan & Masa Depan',
+      keluarga: 'Keluarga & Sosial', kesehatan: 'Kesehatan', biaya_bank: 'Biaya Bank',
+      transfer_orang: 'Transfer ke Orang', lain: 'Lain-lain', gaji: 'Gaji', hadiah: 'Hadiah/Lainnya',
+      transfer_internal: 'Transfer Internal', penyesuaian: 'Penyesuaian'
+    },
+    settings: { reconcile_day: 'Minggu' }
   };
 
   function columnNames(table) {
@@ -162,6 +180,7 @@ var DianaSchema = (function () {
   return {
     tables: tables,
     seed: { accounts: accounts, categories: categories, keywordRules: keywordRules, settings: settings },
+    legacyNames: legacyNames,
     columnNames: columnNames,
     columnType: columnType
   };

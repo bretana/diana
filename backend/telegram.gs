@@ -35,7 +35,7 @@ var Telegram = (function () {
       Repo.readCacheBust();
     } catch (err) {
       Repo.logError('telegram', err);
-      reply = 'Maaf, ada error. Coba lagi ya.';
+      reply = 'Sorry, something went wrong. Please try again.';
     }
     if (reply) send(String(msg.chat.id), reply);
     return ok();
@@ -44,58 +44,58 @@ var Telegram = (function () {
   function handleText(t) {
     var cmd = t.split(/\s+/)[0].toLowerCase().replace(/@.*$/, '');
     if (cmd === '/start' || cmd === '/help') return help();
-    if (cmd === '/saldo') return saldo();
+    if (cmd === '/balance' || cmd === '/saldo') return saldo();
     if (cmd === '/review') return review();
-    if (cmd === '/batal') return batal();
-    if (cmd.charAt(0) === '/') return 'Perintah tidak dikenal.\n\n' + help();
+    if (cmd === '/undo' || cmd === '/batal') return batal();
+    if (cmd.charAt(0) === '/') return 'Unknown command.\n\n' + help();
 
     var accounts = Repo.all('Accounts').filter(function (a) { return a.active !== false; });
     var parsed = DianaTelegram.parseMessage(t, accounts);
-    if (parsed.error) return 'Formatnya belum kebaca. Contoh: "ngopi 25000", "parkir 2rb", "gopay bensin 100k".';
+    if (parsed.error) return 'I couldn\'t read that. Examples: "coffee 25000", "parking 2k", "gopay fuel 100k".';
 
     var res = Api.txCreate({ amount: parsed.amount, direction: 'out', account_id: parsed.account_id, merchant: parsed.description }, 'telegram');
     var tx = res.data;
     var cat = Api.categoriesById()[tx.category_id];
     var acc = accounts.filter(function (a) { return a.id === tx.account_id; })[0];
     var line = '✓ ' + DianaUtil.formatRp(tx.amount) + ' · ' + parsed.description + ' · ' + (cat ? cat.icon + ' ' + cat.name : tx.category_id) + ' (' + (acc ? acc.name : tx.account_id) + ')';
-    if (tx.status === 'needs_review') line += '\nBelum yakin kategorinya, cek tab Review di Diana.';
+    if (tx.status === 'needs_review') line += '\nNot sure about the category, check the Review tab in Diana.';
     return line;
   }
 
   function help() {
-    return 'Diana siap mencatat.\n' +
-      'Format: <keterangan> <nominal>, mis. "ngopi 25000", "parkir 2rb", "bensin 100k".\n' +
-      'Pakai akun lain: "gopay parkir 5000" (tanpa awalan = tunai).\n' +
-      '/saldo ringkasan periode · /review jumlah yang perlu dicek · /batal batalkan catatan Telegram terakhir';
+    return 'Diana is ready to record.\n' +
+      'Format: <description> <amount>, e.g. "coffee 25000", "parking 2k", "fuel 100k".\n' +
+      'Another account: "gopay parking 5000" (no prefix = cash).\n' +
+      '/balance period summary · /review items to check · /undo cancel the last Telegram entry';
   }
 
   function saldo() {
     var res = Api.bootstrap({ fresh: true }).data;
     var s = res.summary;
-    return '📅 ' + res.period.label + ' (hari ke-' + res.period.progress.day + ' dari ' + res.period.days + ')\n' +
-      'Keluar: ' + DianaUtil.formatRp(s.out) + '\nMasuk: ' + DianaUtil.formatRp(s.in) + '\n' +
-      (s.net >= 0 ? 'Surplus: ' : 'Defisit: ') + DianaUtil.formatRp(Math.abs(s.net)) + '\n' +
-      'Hari ini: ' + DianaUtil.formatRp(s.today_out) + ' · Minggu ini: ' + DianaUtil.formatRp(s.week_out);
+    return '📅 ' + res.period.label + ' (day ' + res.period.progress.day + ' of ' + res.period.days + ')\n' +
+      'Spent: ' + DianaUtil.formatRp(s.out) + '\nIncome: ' + DianaUtil.formatRp(s.in) + '\n' +
+      (s.net >= 0 ? 'Surplus: ' : 'Deficit: ') + DianaUtil.formatRp(Math.abs(s.net)) + '\n' +
+      'Today: ' + DianaUtil.formatRp(s.today_out) + ' · This week: ' + DianaUtil.formatRp(s.week_out);
   }
 
   function review() {
     var n = Repo.all('Transactions').filter(function (t) { return t.status === 'needs_review' || t.status === 'possible_duplicate'; }).length;
-    return n ? n + ' transaksi perlu dicek di tab Review.' : 'Tidak ada yang perlu dicek. 👍';
+    return n ? n + (n === 1 ? ' transaction needs' : ' transactions need') + ' checking in the Review tab.' : 'Nothing to check. 👍';
   }
 
   function batal() {
     var mine = Repo.all('Transactions').filter(function (t) { return t.source === 'telegram' && t.status !== 'void'; })
       .sort(function (a, b) { return DianaUtil.ms(b.created_at) - DianaUtil.ms(a.created_at); });
-    if (!mine.length) return 'Belum ada catatan dari Telegram yang bisa dibatalkan.';
+    if (!mine.length) return 'There are no Telegram entries to undo.';
     var t = mine[0];
     var after = Repo.update('Transactions', t.id, { status: 'void', updated_at: DianaUtil.nowIso() });
     Repo.audit('telegram', 'transaction', t.id, 'void', t, after);
-    return '↩️ Dibatalkan: ' + DianaUtil.formatRp(t.amount) + ' · ' + (t.merchant_raw || '-');
+    return '↩️ Undone: ' + DianaUtil.formatRp(t.amount) + ' · ' + (t.merchant_raw || '-');
   }
 
   function token() {
     var tk = props().getProperty('TELEGRAM_BOT_TOKEN');
-    if (!tk) throw new Error('TELEGRAM_BOT_TOKEN belum diisi di Script Properties');
+    if (!tk) throw new Error('TELEGRAM_BOT_TOKEN is not set in Script Properties');
     return tk;
   }
 

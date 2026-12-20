@@ -3,11 +3,11 @@
  * "ngopi 25000", "parkir 2rb", "bensin 100k", "cash ngopi 25000", "gopay parkir 5000", "makan 1,5jt"
  */
 var DianaTelegram = (function () {
-  var ALIASES = { tunai: 'cash', cash: 'cash', bca: 'bca', cc: 'bca_cc', kk: 'bca_cc', krom: 'krom', blu: 'blu',
+  var ALIASES = { tunai: 'cash', cash: 'cash', credit: 'bca_cc', bca: 'bca', cc: 'bca_cc', kk: 'bca_cc', krom: 'krom', blu: 'blu',
     jago: 'jago', gopay: 'gopay', ovo: 'ovo', dana: 'dana', shopeepay: 'shopeepay', spay: 'shopeepay', kredivo: 'kredivo' };
 
   function parseMessage(text, accounts) {
-    var s = String(text || '').trim().replace(/(\d)\s+(rb|ribu|k|jt|juta)\b/gi, '$1$2');
+    var s = String(text || '').trim().replace(/(\d)\s+(rb|ribu|k|jt|juta|m)\b/gi, '$1$2');
     if (!s) return { error: 'empty' };
     var tokens = s.split(/\s+/);
     var ids = (accounts || []).map(function (a) { return a.id; });

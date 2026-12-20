@@ -31,14 +31,14 @@ export function catMap(boot) {
 export function accMap(boot) {
   const m = {};
   (boot?.accounts || []).forEach((a) => { m[a.id] = a; });
-  m.unknown = { id: 'unknown', name: 'Akun belum diketahui' };
+  m.unknown = { id: 'unknown', name: 'Unknown account' };
   return m;
 }
 
 const STATUS_TAG = {
   needs_review: '<span class="tag warn">review</span>',
   pending: '<span class="tag">pending</span>',
-  possible_duplicate: '<span class="tag warn">dobel?</span>'
+  possible_duplicate: '<span class="tag warn">duplicate?</span>'
 };
 
 export function amountClass(t) {
@@ -62,18 +62,18 @@ export function txRow(t, boot) {
 export function txDetail(t, boot) {
   const c = catMap(boot)[t.category_id] || { icon: '', name: t.category_id };
   const a = accMap(boot)[t.account_id] || { name: t.account_id };
-  const SRC = { notification: 'Notifikasi', manual: 'Input manual', telegram: 'Telegram', reconciliation: 'Rekonsiliasi' };
+  const SRC = { notification: 'Notification', manual: 'Manual entry', telegram: 'Telegram', reconciliation: 'Reconciliation' };
   sheet(`<h3>${esc(t.merchant_raw || c.name)}</h3>
     <div class="amount-display num" style="text-align:left;font-size:32px">${rp(t.amount)}</div>
     <dl class="kv">
-      <dt>Kategori</dt><dd>${esc(c.icon)} ${esc(c.name)}</dd>
-      <dt>Akun</dt><dd>${esc(a.name)}</dd>
-      <dt>Tipe</dt><dd>${esc(t.type)} (${t.direction === 'in' ? 'masuk' : 'keluar'})</dd>
+      <dt>Category</dt><dd>${esc(c.icon)} ${esc(c.name)}</dd>
+      <dt>Account</dt><dd>${esc(a.name)}</dd>
+      <dt>Type</dt><dd>${esc(t.type)} (${t.direction === 'in' ? 'in' : 'out'})</dd>
       <dt>Status</dt><dd>${esc(t.status)}</dd>
-      <dt>Waktu</dt><dd>${esc(new Date(t.occurred_at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }))}</dd>
-      <dt>Sumber</dt><dd>${esc(SRC[t.source] || t.source)}</dd>
-      ${t.note ? `<dt>Catatan</dt><dd>${esc(t.note)}</dd>` : ''}
+      <dt>Time</dt><dd>${esc(new Date(t.occurred_at).toLocaleString('en-GB', { timeZone: 'Asia/Jakarta' }))}</dd>
+      <dt>Source</dt><dd>${esc(SRC[t.source] || t.source)}</dd>
+      ${t.note ? `<dt>Note</dt><dd>${esc(t.note)}</dd>` : ''}
     </dl>
-    <p class="help">Ubah kategori, split, void, dan riwayat perubahan hadir di Fase 1.</p>
-    <div class="btn-row"><button class="btn secondary" data-close>Tutup</button></div>`);
+    <p class="help">Editing category, split, void and change history arrive in Phase 1.</p>
+    <div class="btn-row"><button class="btn secondary" data-close>Close</button></div>`);
 }

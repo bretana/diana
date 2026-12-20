@@ -348,7 +348,7 @@ var DianaParse = (function () {
  */
 var DianaPeriod = (function () {
   var U = function () { return DianaUtil; };
-  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
   function fallbackFor(iso, payday) {
     payday = payday || 25;
@@ -463,8 +463,8 @@ var DianaSchema = (function () {
 
   // Bagian 4.1. source_apps = nama app persis seperti di Shortcuts (bisa diubah di sheet / nanti di PWA).
   var accounts = [
-    { id: 'bca', name: 'Rekening BCA', type: 'bank', is_liability: false, family: 'BCA', source_apps: 'mBCA,BCA mobile,myBCA' },
-    { id: 'bca_cc', name: 'Kartu Kredit BCA', type: 'credit_card', is_liability: true, family: 'BCA', source_apps: 'myBCA' },
+    { id: 'bca', name: 'BCA Account', type: 'bank', is_liability: false, family: 'BCA', source_apps: 'mBCA,BCA mobile,myBCA' },
+    { id: 'bca_cc', name: 'BCA Credit Card', type: 'credit_card', is_liability: true, family: 'BCA', source_apps: 'myBCA' },
     { id: 'krom', name: 'Krom Bank', type: 'bank', is_liability: false, family: 'KROM', source_apps: 'Krom' },
     { id: 'blu', name: 'blu', type: 'bank', is_liability: false, family: 'BLU', source_apps: 'blu' },
     { id: 'jago', name: 'Bank Jago', type: 'bank', is_liability: false, family: 'JAGO', source_apps: 'Jago' },
@@ -473,30 +473,30 @@ var DianaSchema = (function () {
     { id: 'dana', name: 'DANA', type: 'ewallet', is_liability: false, family: 'DANA', source_apps: 'DANA' },
     { id: 'shopeepay', name: 'ShopeePay', type: 'ewallet', is_liability: false, family: 'SHOPEEPAY', source_apps: 'Shopee' },
     { id: 'kredivo', name: 'Kredivo', type: 'paylater', is_liability: true, family: 'KREDIVO', source_apps: 'Kredivo' },
-    { id: 'cash', name: 'Dompet Tunai', type: 'cash', is_liability: false, family: 'CASH', source_apps: '' }
+    { id: 'cash', name: 'Cash Wallet', type: 'cash', is_liability: false, family: 'CASH', source_apps: '' }
   ];
 
   // Bagian 6.4 [REVISI-BISA]
   var categories = [
-    ['cicilan', 'Cicilan & KPR', 'expense', '🏠'],
-    ['tagihan', 'Tagihan & Utilitas', 'expense', '💡'],
+    ['cicilan', 'Installments & Mortgage', 'expense', '🏠'],
+    ['tagihan', 'Bills & Utilities', 'expense', '💡'],
     ['transport', 'Transport', 'expense', '🚌'],
-    ['bensin', 'Bensin', 'expense', '⛽'],
-    ['makan', 'Makan & Minum', 'expense', '🍜'],
-    ['belanja_pribadi', 'Belanja Pribadi & Toiletries', 'expense', '🧴'],
-    ['hiburan', 'Hiburan', 'expense', '🎬'],
-    ['tabungan', 'Tabungan & Masa Depan', 'expense', '🌱'],
-    ['keluarga', 'Keluarga & Sosial', 'expense', '👨‍👩‍👧'],
-    ['kesehatan', 'Kesehatan', 'expense', '💊'],
-    ['biaya_bank', 'Biaya Bank', 'expense', '🏦'],
-    ['transfer_orang', 'Transfer ke Orang', 'expense', '↗️'],
-    ['lain', 'Lain-lain', 'expense', '📦'],
-    ['gaji', 'Gaji', 'income', '💼'],
+    ['bensin', 'Fuel', 'expense', '⛽'],
+    ['makan', 'Food & Drinks', 'expense', '🍜'],
+    ['belanja_pribadi', 'Personal Shopping & Toiletries', 'expense', '🧴'],
+    ['hiburan', 'Entertainment', 'expense', '🎬'],
+    ['tabungan', 'Savings & Future', 'expense', '🌱'],
+    ['keluarga', 'Family & Social', 'expense', '👨‍👩‍👧'],
+    ['kesehatan', 'Health', 'expense', '💊'],
+    ['biaya_bank', 'Bank Fees', 'expense', '🏦'],
+    ['transfer_orang', 'Transfers to People', 'expense', '↗️'],
+    ['lain', 'Other', 'expense', '📦'],
+    ['gaji', 'Salary', 'income', '💼'],
     ['freelance', 'Freelance', 'income', '🧑‍💻'],
     ['cashback', 'Cashback', 'income', '🎁'],
-    ['hadiah', 'Hadiah/Lainnya', 'income', '✨'],
-    ['transfer_internal', 'Transfer Internal', 'system', '🔁'],
-    ['penyesuaian', 'Penyesuaian', 'system', '⚖️']
+    ['hadiah', 'Gifts & Other', 'income', '✨'],
+    ['transfer_internal', 'Internal Transfer', 'system', '🔁'],
+    ['penyesuaian', 'Adjustment', 'system', '⚖️']
   ].map(function (c, i) {
     return { id: c[0], name: c[1], kind: c[2], icon: c[3], order: i + 1, active: true };
   });
@@ -514,7 +514,11 @@ var DianaSchema = (function () {
     ['VAPE', 'belanja_pribadi', 50, 'word'],
     // minimarket: prioritas rendah agar keyword produk yang lebih spesifik menang
     ['INDOMARET', 'belanja_pribadi', 20, 'contains'], ['ALFAMART', 'belanja_pribadi', 20, 'contains'],
-    ['PLN', 'tagihan', 60, 'word'], ['TOKEN', 'tagihan', 40, 'word']
+    ['PLN', 'tagihan', 60, 'word'], ['TOKEN', 'tagihan', 40, 'word'],
+    // English words for entries typed in Telegram / manual input
+    ['PARKING', 'transport', 50, 'word'], ['FUEL', 'bensin', 60, 'word'], ['PETROL', 'bensin', 60, 'word'],
+    ['COFFEE', 'makan', 50, 'word'], ['LUNCH', 'makan', 50, 'word'], ['DINNER', 'makan', 50, 'word'],
+    ['BREAKFAST', 'makan', 50, 'word']
   ].map(function (k) { return { keyword: k[0], category_id: k[1], priority: k[2], match: k[3] }; });
 
   // Bagian 6.13 (+ beberapa key tambahan agar daftar kata bisa diubah tanpa deploy ulang)
@@ -532,7 +536,7 @@ var DianaSchema = (function () {
     context_match_window_sec: '300',
     pending_timeout_min: '30',
     review_reminder_time: '21:00',
-    reconcile_day: 'Minggu',
+    reconcile_day: 'Sunday',
     silence_days: '4',
     pin_lock_after_sec: '300',
     telegram_enabled: 'true',
@@ -540,6 +544,20 @@ var DianaSchema = (function () {
     notify_confirm: 'false',
     ignore_words: 'OTP,kode verifikasi,jangan berikan,promo,diskon,voucher,cashback hingga,s.d.,login,perangkat baru',
     context_apps: 'Gojek,Grab,Tokopedia,Shopee'
+  };
+
+  // Seed names from before the UI switched to English. setup() renames a row only while its name
+  // still equals the old seed name, so names the owner edited are kept.
+  var legacyNames = {
+    accounts: { bca: 'Rekening BCA', bca_cc: 'Kartu Kredit BCA', cash: 'Dompet Tunai' },
+    categories: {
+      cicilan: 'Cicilan & KPR', tagihan: 'Tagihan & Utilitas', bensin: 'Bensin', makan: 'Makan & Minum',
+      belanja_pribadi: 'Belanja Pribadi & Toiletries', hiburan: 'Hiburan', tabungan: 'Tabungan & Masa Depan',
+      keluarga: 'Keluarga & Sosial', kesehatan: 'Kesehatan', biaya_bank: 'Biaya Bank',
+      transfer_orang: 'Transfer ke Orang', lain: 'Lain-lain', gaji: 'Gaji', hadiah: 'Hadiah/Lainnya',
+      transfer_internal: 'Transfer Internal', penyesuaian: 'Penyesuaian'
+    },
+    settings: { reconcile_day: 'Minggu' }
   };
 
   function columnNames(table) {
@@ -554,6 +572,7 @@ var DianaSchema = (function () {
   return {
     tables: tables,
     seed: { accounts: accounts, categories: categories, keywordRules: keywordRules, settings: settings },
+    legacyNames: legacyNames,
     columnNames: columnNames,
     columnType: columnType
   };
@@ -565,11 +584,11 @@ var DianaSchema = (function () {
  * "ngopi 25000", "parkir 2rb", "bensin 100k", "cash ngopi 25000", "gopay parkir 5000", "makan 1,5jt"
  */
 var DianaTelegram = (function () {
-  var ALIASES = { tunai: 'cash', cash: 'cash', bca: 'bca', cc: 'bca_cc', kk: 'bca_cc', krom: 'krom', blu: 'blu',
+  var ALIASES = { tunai: 'cash', cash: 'cash', credit: 'bca_cc', bca: 'bca', cc: 'bca_cc', kk: 'bca_cc', krom: 'krom', blu: 'blu',
     jago: 'jago', gopay: 'gopay', ovo: 'ovo', dana: 'dana', shopeepay: 'shopeepay', spay: 'shopeepay', kredivo: 'kredivo' };
 
   function parseMessage(text, accounts) {
-    var s = String(text || '').trim().replace(/(\d)\s+(rb|ribu|k|jt|juta)\b/gi, '$1$2');
+    var s = String(text || '').trim().replace(/(\d)\s+(rb|ribu|k|jt|juta|m)\b/gi, '$1$2');
     if (!s) return { error: 'empty' };
     var tokens = s.split(/\s+/);
     var ids = (accounts || []).map(function (a) { return a.id; });
@@ -793,13 +812,13 @@ var DianaUtil = (function () {
   function parseAmountText(text) {
     if (text === null || text === undefined) return null;
     var s = String(text).toLowerCase().replace(/\s+/g, '').replace(/^rp\.?/, '').replace(/^idr/, '');
-    var m = s.match(/^(\d+(?:[.,]\d+)*)(rb|ribu|k|jt|juta)?$/);
+    var m = s.match(/^(\d+(?:[.,]\d+)*)(rb|ribu|k|jt|juta|m|mio)?$/);
     if (!m) return null;
     var num = m[1];
     var suffix = m[2];
     var value;
     if (suffix) {
-      var mult = (suffix === 'jt' || suffix === 'juta') ? 1000000 : 1000;
+      var mult = (suffix === 'jt' || suffix === 'juta' || suffix === 'm' || suffix === 'mio') ? 1000000 : 1000;
       // "1.500rb" (ribuan) vs "1,5jt" (desimal)
       if (/^\d{1,3}([.,]\d{3})+$/.test(num)) value = parseInt(num.replace(/[.,]/g, ''), 10) * mult;
       else value = Math.round(parseFloat(num.replace(',', '.')) * mult);
@@ -841,23 +860,23 @@ var DianaUtil = (function () {
 
   function formatRp(n) {
     var neg = n < 0;
-    var s = String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    var s = String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     return (neg ? '-' : '') + 'Rp' + s;
   }
 
-  /** Rp1,2jt / Rp800rb / Rp25.000 */
+  /** Rp1.2M / Rp800K / Rp25,000 (English UI) */
   function formatRpShort(n) {
     var a = Math.abs(n);
     var neg = n < 0 ? '-' : '';
-    if (a >= 1000000) return neg + 'Rp' + trimDec(a / 1000000) + 'jt';
-    if (a >= 100000) return neg + 'Rp' + Math.round(a / 1000) + 'rb';
+    if (a >= 1000000) return neg + 'Rp' + trimDec(a / 1000000) + 'M';
+    if (a >= 100000) return neg + 'Rp' + Math.round(a / 1000) + 'K';
     return formatRp(n);
   }
   function trimDec(x) {
     var r = Math.round(x * 100) / 100;
     var s = String(r);
     if (s.indexOf('.') >= 0) s = s.replace(/0+$/, '').replace(/\.$/, '');
-    return s.replace('.', ',');
+    return s;
   }
 
   return {
@@ -940,8 +959,8 @@ var Api = (function () {
     } else if (result.kind === 'failed') {
       raw.parse_status = 'failed';
       notify = result.reason === 'unknown_app'
-        ? '⚠️ App "' + input.source_app + '" belum terdaftar di akun Diana. Cek Raw Inbox.'
-        : '⚠️ Notifikasi dari ' + input.source_app + ' tidak terbaca. Cek Raw Inbox.';
+        ? '⚠️ App "' + input.source_app + '" is not linked to any Diana account. Check the Raw Inbox.'
+        : '⚠️ Couldn\'t read a notification from ' + input.source_app + '. Check the Raw Inbox.';
     } else if (result.kind === 'context') {
       // Fase 1: dicocokkan ke transaksi akun (8.3). Raw tetap tersimpan untuk parse ulang.
       raw.parse_status = 'context_only';
@@ -1527,7 +1546,7 @@ var Repo = (function () {
 
 function setup() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (!ss) throw new Error('Jalankan dari Apps Script yang terikat ke spreadsheet Diana (Extensions → Apps Script).');
+  if (!ss) throw new Error('Run this from the Apps Script bound to the Diana spreadsheet (Extensions → Apps Script).');
   var props = PropertiesService.getScriptProperties();
   props.setProperty('SPREADSHEET_ID', ss.getId());
 
@@ -1563,6 +1582,13 @@ function setup() {
   }
   if (!Repo.all('Categories').length) DianaSchema.seed.categories.forEach(function (c) { Repo.insert('Categories', c); });
   if (!Repo.all('KeywordRules').length) DianaSchema.seed.keywordRules.forEach(function (k) { Repo.insert('KeywordRules', k); });
+  else {
+    // add seed keywords that are missing (e.g. English words added later); existing rules are untouched
+    var haveKw = {};
+    Repo.all('KeywordRules').forEach(function (k) { haveKw[String(k.keyword).toUpperCase()] = true; });
+    DianaSchema.seed.keywordRules.forEach(function (k) { if (!haveKw[k.keyword]) Repo.insert('KeywordRules', k); });
+  }
+  migrateSeedNames_();
   var existing = Repo.settings();
   var stored = {};
   Repo.all('Settings').forEach(function (r) { stored[r.key] = true; });
@@ -1571,18 +1597,40 @@ function setup() {
   });
 
   if (!props.getProperty('API_KEY')) props.setProperty('API_KEY', generateKey_());
-  Logger.log('✅ Setup selesai. Jalankan showApiKey() untuk melihat API key.');
+  Logger.log('✅ Setup complete. Run showApiKey() to see the API key.');
 }
 
 function showApiKey() {
-  Logger.log('API key Diana: ' + PropertiesService.getScriptProperties().getProperty('API_KEY'));
-  Logger.log('Jangan bagikan atau commit key ini.');
+  Logger.log('Diana API key: ' + PropertiesService.getScriptProperties().getProperty('API_KEY'));
+  Logger.log('Do not share or commit this key.');
 }
 
 function rotateApiKey() {
   PropertiesService.getScriptProperties().setProperty('API_KEY', generateKey_());
-  Logger.log('🔁 API key baru: ' + PropertiesService.getScriptProperties().getProperty('API_KEY'));
-  Logger.log('Key lama langsung tidak berlaku. Perbarui shortcut "Diana Capture" dan PWA (Lainnya → Keamanan).');
+  Logger.log('🔁 New API key: ' + PropertiesService.getScriptProperties().getProperty('API_KEY'));
+  Logger.log('The old key stops working immediately. Update the "Diana Capture" shortcut and the PWA (More → Security).');
+}
+
+/** Renames rows that still carry an old (Indonesian) seed name to the current English seed name. */
+function migrateSeedNames_() {
+  var legacy = DianaSchema.legacyNames;
+  var renamed = 0;
+  [['Accounts', 'accounts', DianaSchema.seed.accounts], ['Categories', 'categories', DianaSchema.seed.categories]].forEach(function (t) {
+    var current = {};
+    t[2].forEach(function (r) { current[r.id] = r.name; });
+    Repo.all(t[0]).forEach(function (row) {
+      var old = legacy[t[1]][row.id];
+      if (old && row.name === old && current[row.id] && current[row.id] !== old) {
+        Repo.update(t[0], row.id, { name: current[row.id] });
+        renamed++;
+      }
+    });
+  });
+  var settings = Repo.settings();
+  Object.keys(legacy.settings).forEach(function (k) {
+    if (settings[k] === legacy.settings[k]) { Repo.setSetting(k, DianaSchema.seed.settings[k]); renamed++; }
+  });
+  if (renamed) Logger.log('Renamed ' + renamed + ' item(s) to English.');
 }
 
 function generateKey_() {
@@ -1593,19 +1641,19 @@ function generateKey_() {
 
 function telegramDetectChatId() {
   var res = Telegram.api('getUpdates', {});
-  if (!res.ok) { Logger.log('Gagal: ' + JSON.stringify(res) + '\nJika webhook sudah aktif, jalankan telegramDeleteWebhook() dulu.'); return; }
+  if (!res.ok) { Logger.log('Failed: ' + JSON.stringify(res) + '\nIf a webhook is already active, run telegramDeleteWebhook() first.'); return; }
   var chats = {};
   (res.result || []).forEach(function (u) {
     var m = u.message || u.edited_message;
     if (m && m.chat) chats[m.chat.id] = (m.chat.username || m.chat.first_name || '') + ' (' + m.chat.type + ')';
   });
   var ids = Object.keys(chats);
-  if (!ids.length) { Logger.log('Belum ada pesan. Kirim "halo" ke bot dulu, lalu jalankan lagi.'); return; }
+  if (!ids.length) { Logger.log('No messages yet. Send "hello" to the bot first, then run this again.'); return; }
   if (ids.length === 1) {
     PropertiesService.getScriptProperties().setProperty('TELEGRAM_CHAT_ID', ids[0]);
-    Logger.log('✅ TELEGRAM_CHAT_ID disimpan: ' + ids[0] + ' ' + chats[ids[0]]);
+    Logger.log('✅ TELEGRAM_CHAT_ID saved: ' + ids[0] + ' ' + chats[ids[0]]);
   } else {
-    Logger.log('Lebih dari satu chat ditemukan, isi TELEGRAM_CHAT_ID manual di Script Properties:\n' +
+    Logger.log('More than one chat found; set TELEGRAM_CHAT_ID manually in Script Properties:\n' +
       ids.map(function (i) { return i + ' ' + chats[i]; }).join('\n'));
   }
 }
@@ -1613,8 +1661,8 @@ function telegramDetectChatId() {
 function telegramSetWebhook() {
   var props = PropertiesService.getScriptProperties();
   var url = props.getProperty('WEBAPP_URL');
-  if (!url) throw new Error('Isi Script Property WEBAPP_URL dengan URL Web App (.../exec) dulu.');
-  if (!props.getProperty('TELEGRAM_CHAT_ID')) throw new Error('Jalankan telegramDetectChatId() dulu.');
+  if (!url) throw new Error('Set the WEBAPP_URL Script Property to the Web App URL (.../exec) first.');
+  if (!props.getProperty('TELEGRAM_CHAT_ID')) throw new Error('Run telegramDetectChatId() first.');
   var secret = props.getProperty('TELEGRAM_WEBHOOK_SECRET');
   var hook = url + (secret ? '?s=' + encodeURIComponent(secret) : '');
   var res = Telegram.api('setWebhook', { url: hook, allowed_updates: ['message', 'edited_message'], drop_pending_updates: true });
@@ -1669,7 +1717,7 @@ var Telegram = (function () {
       Repo.readCacheBust();
     } catch (err) {
       Repo.logError('telegram', err);
-      reply = 'Maaf, ada error. Coba lagi ya.';
+      reply = 'Sorry, something went wrong. Please try again.';
     }
     if (reply) send(String(msg.chat.id), reply);
     return ok();
@@ -1678,58 +1726,58 @@ var Telegram = (function () {
   function handleText(t) {
     var cmd = t.split(/\s+/)[0].toLowerCase().replace(/@.*$/, '');
     if (cmd === '/start' || cmd === '/help') return help();
-    if (cmd === '/saldo') return saldo();
+    if (cmd === '/balance' || cmd === '/saldo') return saldo();
     if (cmd === '/review') return review();
-    if (cmd === '/batal') return batal();
-    if (cmd.charAt(0) === '/') return 'Perintah tidak dikenal.\n\n' + help();
+    if (cmd === '/undo' || cmd === '/batal') return batal();
+    if (cmd.charAt(0) === '/') return 'Unknown command.\n\n' + help();
 
     var accounts = Repo.all('Accounts').filter(function (a) { return a.active !== false; });
     var parsed = DianaTelegram.parseMessage(t, accounts);
-    if (parsed.error) return 'Formatnya belum kebaca. Contoh: "ngopi 25000", "parkir 2rb", "gopay bensin 100k".';
+    if (parsed.error) return 'I couldn\'t read that. Examples: "coffee 25000", "parking 2k", "gopay fuel 100k".';
 
     var res = Api.txCreate({ amount: parsed.amount, direction: 'out', account_id: parsed.account_id, merchant: parsed.description }, 'telegram');
     var tx = res.data;
     var cat = Api.categoriesById()[tx.category_id];
     var acc = accounts.filter(function (a) { return a.id === tx.account_id; })[0];
     var line = '✓ ' + DianaUtil.formatRp(tx.amount) + ' · ' + parsed.description + ' · ' + (cat ? cat.icon + ' ' + cat.name : tx.category_id) + ' (' + (acc ? acc.name : tx.account_id) + ')';
-    if (tx.status === 'needs_review') line += '\nBelum yakin kategorinya, cek tab Review di Diana.';
+    if (tx.status === 'needs_review') line += '\nNot sure about the category, check the Review tab in Diana.';
     return line;
   }
 
   function help() {
-    return 'Diana siap mencatat.\n' +
-      'Format: <keterangan> <nominal>, mis. "ngopi 25000", "parkir 2rb", "bensin 100k".\n' +
-      'Pakai akun lain: "gopay parkir 5000" (tanpa awalan = tunai).\n' +
-      '/saldo ringkasan periode · /review jumlah yang perlu dicek · /batal batalkan catatan Telegram terakhir';
+    return 'Diana is ready to record.\n' +
+      'Format: <description> <amount>, e.g. "coffee 25000", "parking 2k", "fuel 100k".\n' +
+      'Another account: "gopay parking 5000" (no prefix = cash).\n' +
+      '/balance period summary · /review items to check · /undo cancel the last Telegram entry';
   }
 
   function saldo() {
     var res = Api.bootstrap({ fresh: true }).data;
     var s = res.summary;
-    return '📅 ' + res.period.label + ' (hari ke-' + res.period.progress.day + ' dari ' + res.period.days + ')\n' +
-      'Keluar: ' + DianaUtil.formatRp(s.out) + '\nMasuk: ' + DianaUtil.formatRp(s.in) + '\n' +
-      (s.net >= 0 ? 'Surplus: ' : 'Defisit: ') + DianaUtil.formatRp(Math.abs(s.net)) + '\n' +
-      'Hari ini: ' + DianaUtil.formatRp(s.today_out) + ' · Minggu ini: ' + DianaUtil.formatRp(s.week_out);
+    return '📅 ' + res.period.label + ' (day ' + res.period.progress.day + ' of ' + res.period.days + ')\n' +
+      'Spent: ' + DianaUtil.formatRp(s.out) + '\nIncome: ' + DianaUtil.formatRp(s.in) + '\n' +
+      (s.net >= 0 ? 'Surplus: ' : 'Deficit: ') + DianaUtil.formatRp(Math.abs(s.net)) + '\n' +
+      'Today: ' + DianaUtil.formatRp(s.today_out) + ' · This week: ' + DianaUtil.formatRp(s.week_out);
   }
 
   function review() {
     var n = Repo.all('Transactions').filter(function (t) { return t.status === 'needs_review' || t.status === 'possible_duplicate'; }).length;
-    return n ? n + ' transaksi perlu dicek di tab Review.' : 'Tidak ada yang perlu dicek. 👍';
+    return n ? n + (n === 1 ? ' transaction needs' : ' transactions need') + ' checking in the Review tab.' : 'Nothing to check. 👍';
   }
 
   function batal() {
     var mine = Repo.all('Transactions').filter(function (t) { return t.source === 'telegram' && t.status !== 'void'; })
       .sort(function (a, b) { return DianaUtil.ms(b.created_at) - DianaUtil.ms(a.created_at); });
-    if (!mine.length) return 'Belum ada catatan dari Telegram yang bisa dibatalkan.';
+    if (!mine.length) return 'There are no Telegram entries to undo.';
     var t = mine[0];
     var after = Repo.update('Transactions', t.id, { status: 'void', updated_at: DianaUtil.nowIso() });
     Repo.audit('telegram', 'transaction', t.id, 'void', t, after);
-    return '↩️ Dibatalkan: ' + DianaUtil.formatRp(t.amount) + ' · ' + (t.merchant_raw || '-');
+    return '↩️ Undone: ' + DianaUtil.formatRp(t.amount) + ' · ' + (t.merchant_raw || '-');
   }
 
   function token() {
     var tk = props().getProperty('TELEGRAM_BOT_TOKEN');
-    if (!tk) throw new Error('TELEGRAM_BOT_TOKEN belum diisi di Script Properties');
+    if (!tk) throw new Error('TELEGRAM_BOT_TOKEN is not set in Script Properties');
     return tk;
   }
 

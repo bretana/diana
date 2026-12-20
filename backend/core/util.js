@@ -77,13 +77,13 @@ var DianaUtil = (function () {
   function parseAmountText(text) {
     if (text === null || text === undefined) return null;
     var s = String(text).toLowerCase().replace(/\s+/g, '').replace(/^rp\.?/, '').replace(/^idr/, '');
-    var m = s.match(/^(\d+(?:[.,]\d+)*)(rb|ribu|k|jt|juta)?$/);
+    var m = s.match(/^(\d+(?:[.,]\d+)*)(rb|ribu|k|jt|juta|m|mio)?$/);
     if (!m) return null;
     var num = m[1];
     var suffix = m[2];
     var value;
     if (suffix) {
-      var mult = (suffix === 'jt' || suffix === 'juta') ? 1000000 : 1000;
+      var mult = (suffix === 'jt' || suffix === 'juta' || suffix === 'm' || suffix === 'mio') ? 1000000 : 1000;
       // "1.500rb" (ribuan) vs "1,5jt" (desimal)
       if (/^\d{1,3}([.,]\d{3})+$/.test(num)) value = parseInt(num.replace(/[.,]/g, ''), 10) * mult;
       else value = Math.round(parseFloat(num.replace(',', '.')) * mult);
@@ -125,23 +125,23 @@ var DianaUtil = (function () {
 
   function formatRp(n) {
     var neg = n < 0;
-    var s = String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    var s = String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     return (neg ? '-' : '') + 'Rp' + s;
   }
 
-  /** Rp1,2jt / Rp800rb / Rp25.000 */
+  /** Rp1.2M / Rp800K / Rp25,000 (English UI) */
   function formatRpShort(n) {
     var a = Math.abs(n);
     var neg = n < 0 ? '-' : '';
-    if (a >= 1000000) return neg + 'Rp' + trimDec(a / 1000000) + 'jt';
-    if (a >= 100000) return neg + 'Rp' + Math.round(a / 1000) + 'rb';
+    if (a >= 1000000) return neg + 'Rp' + trimDec(a / 1000000) + 'M';
+    if (a >= 100000) return neg + 'Rp' + Math.round(a / 1000) + 'K';
     return formatRp(n);
   }
   function trimDec(x) {
     var r = Math.round(x * 100) / 100;
     var s = String(r);
     if (s.indexOf('.') >= 0) s = s.replace(/0+$/, '').replace(/\.$/, '');
-    return s.replace('.', ',');
+    return s;
   }
 
   return {

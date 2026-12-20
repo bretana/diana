@@ -74,9 +74,9 @@ test('capture: OTP/promo ignored, konteks disimpan, gagal baca diberi notify', (
   assert.equal(gas.call('capture', Object.assign({ received_at: at(2) }, F.F6)).data.parse_status, 'context_only');
   const fail = gas.call('capture', { source_app: 'Jago', title: 'Info', body: 'Saldo kamu Rp200.000', received_at: at(3) });
   assert.equal(fail.data.parse_status, 'failed');
-  assert.match(fail.notify, /Jago tidak terbaca/);
+  assert.match(fail.notify, /read a notification from Jago/);
   const unk = gas.call('capture', { source_app: 'BCA Mobile X', title: 'x', body: 'Bayar Rp10.000', received_at: at(4) });
-  assert.match(unk.notify, /belum terdaftar/);
+  assert.match(unk.notify, /not linked to any Diana account/);
   assert.equal(gas.call('tx.list', {}).data.total, 0);
   assert.equal(gas.call('raw.list', {}).data.total, 5);
 });
@@ -101,7 +101,7 @@ test('notify_confirm aktif -> konfirmasi ringan', () => {
   const gas = fresh();
   gas.call('settings.update', { values: { notify_confirm: 'true' } });
   const r = gas.call('capture', Object.assign({ received_at: at(0) }, F.F1));
-  assert.equal(r.notify, '✓ Rp25.000 · KOPI SEJAHTERA · Lain-lain');
+  assert.equal(r.notify, '✓ Rp25,000 · KOPI SEJAHTERA · Other');
 });
 
 test('input manual + saldo awal + bootstrap', () => {
@@ -160,11 +160,34 @@ test('Telegram: whitelist chat, secret, dedupe update_id, catat & /batal', () =>
   assert.equal(list.items[0].category_id, 'makan');
   assert.equal(list.items[0].source, 'telegram');
   assert.equal(gas.fetches.length, 1);
-  assert.match(JSON.parse(gas.fetches[0].params.payload).text, /Rp25\.000 · ngopi · 🍜 Makan & Minum \(Dompet Tunai\)/);
+  assert.match(JSON.parse(gas.fetches[0].params.payload).text, /Rp25,000 · ngopi · 🍜 Food & Drinks \(Cash Wallet\)/);
   gas.post(upd(4, 111, '/batal'), { s: 'sss' });
   assert.equal(gas.call('tx.list', {}).data.total, 0);
   gas.post(upd(5, 111, '/saldo'), { s: 'sss' });
-  assert.match(JSON.parse(gas.fetches[2].params.payload).text, /Keluar: Rp0/);
+  assert.match(JSON.parse(gas.fetches[2].params.payload).text, /Spent: Rp0/);
+  // English command aliases
+  gas.post(upd(6, 111, 'coffee 18000'), { s: 'sss' });
+  assert.equal(gas.call('tx.list', {}).data.items[0].category_id, 'makan');
+  gas.post(upd(7, 111, '/undo'), { s: 'sss' });
+  assert.equal(gas.call('tx.list', {}).data.total, 0);
+  assert.match(JSON.parse(gas.fetches[4].params.payload).text, /Undone: Rp18,000/);
+  gas.post(upd(8, 111, '/balance'), { s: 'sss' });
+  assert.match(JSON.parse(gas.fetches[5].params.payload).text, /Spent: Rp0/);
+});
+
+test('setup renames old Indonesian seed names to English, keeps edited names', () => {
+  const gas = fresh();
+  gas.g.Repo.update('Categories', 'makan', { name: 'Makan & Minum' });
+  gas.g.Repo.update('Categories', 'bensin', { name: 'BBM Motor' });   // edited by the owner
+  gas.g.Repo.update('Accounts', 'cash', { name: 'Dompet Tunai' });
+  gas.g.Repo.setSetting('reconcile_day', 'Minggu');
+  gas.g.Repo.resetRequestCache();
+  gas.g.setup();
+  gas.g.Repo.resetRequestCache();
+  assert.equal(gas.g.Repo.findBy('Categories', 'id', 'makan').name, 'Food & Drinks');
+  assert.equal(gas.g.Repo.findBy('Categories', 'id', 'bensin').name, 'BBM Motor');
+  assert.equal(gas.g.Repo.findBy('Accounts', 'id', 'cash').name, 'Cash Wallet');
+  assert.equal(gas.g.Repo.settings().reconcile_day, 'Sunday');
 });
 
 test('bundel dist/Code.gs berjalan sebagai satu file (seperti di Apps Script)', () => {

@@ -5,7 +5,7 @@
  */
 var DianaPeriod = (function () {
   var U = function () { return DianaUtil; };
-  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
   function fallbackFor(iso, payday) {
     payday = payday || 25;

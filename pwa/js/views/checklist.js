@@ -4,13 +4,13 @@ const KEY = 'diana.iosChecklist';
 
 // PRD 15.4 (+ langkah pembuatan shortcut)
 export const IOS_CHECKLIST = [
-  ['shortcut', 'Shortcut "Diana Capture" dibuat, berisi URL Web App + API key'],
-  ['automations', '14 automation "Notification" dibuat (Run Immediately aktif, Notify When Run mati)'],
-  ['notif_on', 'Notifikasi aktif untuk ke-14 app (Settings → Notifications → [app])'],
-  ['in_app', 'Notifikasi transaksi diaktifkan di dalam app bank (mis. myBCA, BCA mobile)'],
-  ['previews', 'Show Previews = Always; sudah diuji saat HP terkunci'],
-  ['focus', 'Sudah diuji dengan Focus Mode & Low Power Mode aktif'],
-  ['scheduled', 'Automation terjadwal 21:00 & Minggu 19:00 (dipakai mulai Fase 2)']
+  ['shortcut', '"Diana Capture" shortcut created, with the Web App URL + API key'],
+  ['automations', '14 "Notification" automations created (Run Immediately on, Notify When Run off)'],
+  ['notif_on', 'Notifications on for all 14 apps (Settings → Notifications → [app])'],
+  ['in_app', 'Transaction notifications enabled inside the bank apps (e.g. myBCA, BCA mobile)'],
+  ['previews', 'Show Previews = Always; tested while the phone is locked'],
+  ['focus', 'Tested with Focus Mode & Low Power Mode on'],
+  ['scheduled', 'Scheduled automations at 21:00 & Sunday 19:00 (used from Phase 2)']
 ];
 
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } }

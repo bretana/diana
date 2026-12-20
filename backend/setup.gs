@@ -13,7 +13,7 @@
 
 function setup() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (!ss) throw new Error('Jalankan dari Apps Script yang terikat ke spreadsheet Diana (Extensions → Apps Script).');
+  if (!ss) throw new Error('Run this from the Apps Script bound to the Diana spreadsheet (Extensions → Apps Script).');
   var props = PropertiesService.getScriptProperties();
   props.setProperty('SPREADSHEET_ID', ss.getId());
 
@@ -49,6 +49,13 @@ function setup() {
   }
   if (!Repo.all('Categories').length) DianaSchema.seed.categories.forEach(function (c) { Repo.insert('Categories', c); });
   if (!Repo.all('KeywordRules').length) DianaSchema.seed.keywordRules.forEach(function (k) { Repo.insert('KeywordRules', k); });
+  else {
+    // add seed keywords that are missing (e.g. English words added later); existing rules are untouched
+    var haveKw = {};
+    Repo.all('KeywordRules').forEach(function (k) { haveKw[String(k.keyword).toUpperCase()] = true; });
+    DianaSchema.seed.keywordRules.forEach(function (k) { if (!haveKw[k.keyword]) Repo.insert('KeywordRules', k); });
+  }
+  migrateSeedNames_();
   var existing = Repo.settings();
   var stored = {};
   Repo.all('Settings').forEach(function (r) { stored[r.key] = true; });
@@ -57,18 +64,40 @@ function setup() {
   });
 
   if (!props.getProperty('API_KEY')) props.setProperty('API_KEY', generateKey_());
-  Logger.log('✅ Setup selesai. Jalankan showApiKey() untuk melihat API key.');
+  Logger.log('✅ Setup complete. Run showApiKey() to see the API key.');
 }
 
 function showApiKey() {
-  Logger.log('API key Diana: ' + PropertiesService.getScriptProperties().getProperty('API_KEY'));
-  Logger.log('Jangan bagikan atau commit key ini.');
+  Logger.log('Diana API key: ' + PropertiesService.getScriptProperties().getProperty('API_KEY'));
+  Logger.log('Do not share or commit this key.');
 }
 
 function rotateApiKey() {
   PropertiesService.getScriptProperties().setProperty('API_KEY', generateKey_());
-  Logger.log('🔁 API key baru: ' + PropertiesService.getScriptProperties().getProperty('API_KEY'));
-  Logger.log('Key lama langsung tidak berlaku. Perbarui shortcut "Diana Capture" dan PWA (Lainnya → Keamanan).');
+  Logger.log('🔁 New API key: ' + PropertiesService.getScriptProperties().getProperty('API_KEY'));
+  Logger.log('The old key stops working immediately. Update the "Diana Capture" shortcut and the PWA (More → Security).');
+}
+
+/** Renames rows that still carry an old (Indonesian) seed name to the current English seed name. */
+function migrateSeedNames_() {
+  var legacy = DianaSchema.legacyNames;
+  var renamed = 0;
+  [['Accounts', 'accounts', DianaSchema.seed.accounts], ['Categories', 'categories', DianaSchema.seed.categories]].forEach(function (t) {
+    var current = {};
+    t[2].forEach(function (r) { current[r.id] = r.name; });
+    Repo.all(t[0]).forEach(function (row) {
+      var old = legacy[t[1]][row.id];
+      if (old && row.name === old && current[row.id] && current[row.id] !== old) {
+        Repo.update(t[0], row.id, { name: current[row.id] });
+        renamed++;
+      }
+    });
+  });
+  var settings = Repo.settings();
+  Object.keys(legacy.settings).forEach(function (k) {
+    if (settings[k] === legacy.settings[k]) { Repo.setSetting(k, DianaSchema.seed.settings[k]); renamed++; }
+  });
+  if (renamed) Logger.log('Renamed ' + renamed + ' item(s) to English.');
 }
 
 function generateKey_() {
@@ -79,19 +108,19 @@ function generateKey_() {
 
 function telegramDetectChatId() {
   var res = Telegram.api('getUpdates', {});
-  if (!res.ok) { Logger.log('Gagal: ' + JSON.stringify(res) + '\nJika webhook sudah aktif, jalankan telegramDeleteWebhook() dulu.'); return; }
+  if (!res.ok) { Logger.log('Failed: ' + JSON.stringify(res) + '\nIf a webhook is already active, run telegramDeleteWebhook() first.'); return; }
   var chats = {};
   (res.result || []).forEach(function (u) {
     var m = u.message || u.edited_message;
     if (m && m.chat) chats[m.chat.id] = (m.chat.username || m.chat.first_name || '') + ' (' + m.chat.type + ')';
   });
   var ids = Object.keys(chats);
-  if (!ids.length) { Logger.log('Belum ada pesan. Kirim "halo" ke bot dulu, lalu jalankan lagi.'); return; }
+  if (!ids.length) { Logger.log('No messages yet. Send "hello" to the bot first, then run this again.'); return; }
   if (ids.length === 1) {
     PropertiesService.getScriptProperties().setProperty('TELEGRAM_CHAT_ID', ids[0]);
-    Logger.log('✅ TELEGRAM_CHAT_ID disimpan: ' + ids[0] + ' ' + chats[ids[0]]);
+    Logger.log('✅ TELEGRAM_CHAT_ID saved: ' + ids[0] + ' ' + chats[ids[0]]);
   } else {
-    Logger.log('Lebih dari satu chat ditemukan, isi TELEGRAM_CHAT_ID manual di Script Properties:\n' +
+    Logger.log('More than one chat found; set TELEGRAM_CHAT_ID manually in Script Properties:\n' +
       ids.map(function (i) { return i + ' ' + chats[i]; }).join('\n'));
   }
 }
@@ -99,8 +128,8 @@ function telegramDetectChatId() {
 function telegramSetWebhook() {
   var props = PropertiesService.getScriptProperties();
   var url = props.getProperty('WEBAPP_URL');
-  if (!url) throw new Error('Isi Script Property WEBAPP_URL dengan URL Web App (.../exec) dulu.');
-  if (!props.getProperty('TELEGRAM_CHAT_ID')) throw new Error('Jalankan telegramDetectChatId() dulu.');
+  if (!url) throw new Error('Set the WEBAPP_URL Script Property to the Web App URL (.../exec) first.');
+  if (!props.getProperty('TELEGRAM_CHAT_ID')) throw new Error('Run telegramDetectChatId() first.');
   var secret = props.getProperty('TELEGRAM_WEBHOOK_SECRET');
   var hook = url + (secret ? '?s=' + encodeURIComponent(secret) : '');
   var res = Telegram.api('setWebhook', { url: hook, allowed_updates: ['message', 'edited_message'], drop_pending_updates: true });

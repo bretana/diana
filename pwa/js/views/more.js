@@ -9,87 +9,87 @@ export async function render(el, ctx) {
   const b = ctx.boot;
   const failed = b?.counts?.raw_failed_7d || 0;
   el.innerHTML = `
-    <h1 class="page-title">Lainnya</h1>
+    <h1 class="page-title">More</h1>
     <div class="list">
-      <a class="row" href="#/accounts"><span class="ic">🏦</span><span class="main"><div class="t1">Akun & saldo</div><div class="t2">Saldo seharusnya per akun</div></span><span class="muted">›</span></a>
-      <a class="row" href="#/raw"><span class="ic">📥</span><span class="main"><div class="t1">Raw Inbox${failed ? ` <span class="tag warn">${failed} gagal</span>` : ''}</div><div class="t2">Semua notifikasi yang masuk</div></span><span class="muted">›</span></a>
-      <a class="row" href="#/parser"><span class="ic">🧪</span><span class="main"><div class="t1">Parser Lab <span class="tag">Fase 1</span></div><div class="t2">Template parser per app</div></span><span class="muted">›</span></a>
-      <a class="row" href="#/health"><span class="ic">🩺</span><span class="main"><div class="t1">Kesehatan <span class="tag">Fase 2</span></div><div class="t2">Status automation per app</div></span><span class="muted">›</span></a>
-      <button class="row" id="ios"><span class="ic">📲</span><span class="main"><div class="t1">Checklist iPhone</div><div class="t2">Pengaturan notifikasi & Shortcuts</div></span><span class="muted">›</span></button>
-      <button class="row" id="settings"><span class="ic">⚙️</span><span class="main"><div class="t1">Pengaturan</div><div class="t2">Nilai pengaturan dari server</div></span><span class="muted">›</span></button>
+      <a class="row" href="#/accounts"><span class="ic">🏦</span><span class="main"><div class="t1">Accounts & balances</div><div class="t2">Expected balance per account</div></span><span class="muted">›</span></a>
+      <a class="row" href="#/raw"><span class="ic">📥</span><span class="main"><div class="t1">Raw Inbox${failed ? ` <span class="tag warn">${failed} failed</span>` : ''}</div><div class="t2">Every notification received</div></span><span class="muted">›</span></a>
+      <a class="row" href="#/parser"><span class="ic">🧪</span><span class="main"><div class="t1">Parser Lab <span class="tag">Phase 1</span></div><div class="t2">Parser templates per app</div></span><span class="muted">›</span></a>
+      <a class="row" href="#/health"><span class="ic">🩺</span><span class="main"><div class="t1">Health <span class="tag">Phase 2</span></div><div class="t2">Automation status per app</div></span><span class="muted">›</span></a>
+      <button class="row" id="ios"><span class="ic">📲</span><span class="main"><div class="t1">iPhone checklist</div><div class="t2">Notification settings & Shortcuts</div></span><span class="muted">›</span></button>
+      <button class="row" id="settings"><span class="ic">⚙️</span><span class="main"><div class="t1">Settings</div><div class="t2">Setting values from the server</div></span><span class="muted">›</span></button>
     </div>
-    <h2 class="section">Keamanan</h2>
+    <h2 class="section">Security</h2>
     <div class="list">
-      <button class="row" id="pin"><span class="ic">🔒</span><span class="main"><div class="t1">Ganti PIN</div></span><span class="muted">›</span></button>
-      <button class="row" id="conn"><span class="ic">🔑</span><span class="main"><div class="t1">URL Web App & API key</div><div class="t2">${esc(maskUrl(getConfig().url))}</div></span><span class="muted">›</span></button>
-      <button class="row" id="logout"><span class="ic">🚪</span><span class="main"><div class="t1" style="color:var(--out)">Keluar (hapus data lokal)</div><div class="t2">Data di Google tidak terhapus</div></span></button>
+      <button class="row" id="pin"><span class="ic">🔒</span><span class="main"><div class="t1">Change PIN</div></span><span class="muted">›</span></button>
+      <button class="row" id="conn"><span class="ic">🔑</span><span class="main"><div class="t1">Web App URL & API key</div><div class="t2">${esc(maskUrl(getConfig().url))}</div></span><span class="muted">›</span></button>
+      <button class="row" id="logout"><span class="ic">🚪</span><span class="main"><div class="t1" style="color:var(--out)">Sign out (erase local data)</div><div class="t2">Your data in Google is not deleted</div></span></button>
     </div>
-    <p class="help" style="text-align:center;margin-top:20px">Diana ${esc(b?.version || '')} · Fase 0</p>`;
+    <p class="help" style="text-align:center;margin-top:20px">Diana ${esc(b?.version || '')} · Phase 0</p>`;
 
   $('#ios', el).addEventListener('click', () => {
-    const s = sheet(`<h3>Checklist iPhone</h3><div class="card">${checklistHtml()}</div>
-      <p class="help">Panduan klik demi klik: docs/shortcuts-guide.md di repo.</p>
-      <div class="btn-row"><button class="btn secondary" data-close>Tutup</button></div>`);
+    const s = sheet(`<h3>iPhone checklist</h3><div class="card">${checklistHtml()}</div>
+      <p class="help">Click-by-click guide: docs/shortcuts-guide.md in the repo.</p>
+      <div class="btn-row"><button class="btn secondary" data-close>Close</button></div>`);
     bindChecklist(s.el);
   });
 
   $('#settings', el).addEventListener('click', async () => {
-    const s = sheet('<h3>Pengaturan</h3><div class="empty">Memuat…</div>');
+    const s = sheet('<h3>Settings</h3><div class="empty">Loading…</div>');
     try {
       const v = await call('settings.get');
-      s.el.innerHTML = `<h3>Pengaturan</h3><dl class="kv">${Object.keys(v).sort().map((k) => `<dt>${esc(k)}</dt><dd>${esc(v[k] || '—')}</dd>`).join('')}</dl>
-        <p class="help">Ubah lewat tab Settings di spreadsheet untuk sementara. Layar edit lengkap menyusul.</p>
-        <div class="btn-row"><button class="btn secondary" data-close>Tutup</button></div>`;
-    } catch (e) { s.el.innerHTML = `<h3>Pengaturan</h3><div class="empty">${esc(errorText(e))}</div>`; }
+      s.el.innerHTML = `<h3>Settings</h3><dl class="kv">${Object.keys(v).sort().map((k) => `<dt>${esc(k)}</dt><dd>${esc(v[k] || '—')}</dd>`).join('')}</dl>
+        <p class="help">For now, change these in the Settings tab of the spreadsheet. A full edit screen is coming.</p>
+        <div class="btn-row"><button class="btn secondary" data-close>Close</button></div>`;
+    } catch (e) { s.el.innerHTML = `<h3>Settings</h3><div class="empty">${esc(errorText(e))}</div>`; }
   });
 
   $('#pin', el).addEventListener('click', () => {
-    const s = sheet(`<h3>Ganti PIN</h3>
-      <label class="field"><span>PIN lama</span><input class="input" id="old" type="password" inputmode="numeric" maxlength="6"></label>
-      <label class="field"><span>PIN baru (4–6 angka)</span><input class="input" id="n1" type="password" inputmode="numeric" maxlength="6"></label>
-      <label class="field"><span>Ulangi PIN baru</span><input class="input" id="n2" type="password" inputmode="numeric" maxlength="6"></label>
+    const s = sheet(`<h3>Change PIN</h3>
+      <label class="field"><span>Current PIN</span><input class="input" id="old" type="password" inputmode="numeric" maxlength="6"></label>
+      <label class="field"><span>New PIN (4–6 digits)</span><input class="input" id="n1" type="password" inputmode="numeric" maxlength="6"></label>
+      <label class="field"><span>Repeat new PIN</span><input class="input" id="n2" type="password" inputmode="numeric" maxlength="6"></label>
       <p class="help" id="msg"></p>
-      <div class="btn-row"><button class="btn secondary" data-close>Batal</button><button class="btn" id="ok">Simpan</button></div>`);
+      <div class="btn-row"><button class="btn secondary" data-close>Cancel</button><button class="btn" id="ok">Save</button></div>`);
     $('#ok', s.el).addEventListener('click', async () => {
       const msg = $('#msg', s.el);
       const r = await verifyPin($('#old', s.el).value);
-      if (!r.ok) { msg.textContent = r.lockout ? `Terkunci ${r.lockout} dtk.` : 'PIN lama salah.'; return; }
+      if (!r.ok) { msg.textContent = r.lockout ? `Locked for ${r.lockout}s.` : 'Current PIN is wrong.'; return; }
       const a = $('#n1', s.el).value;
-      if (!validPin(a)) { msg.textContent = 'PIN baru harus 4–6 angka.'; return; }
-      if (a !== $('#n2', s.el).value) { msg.textContent = 'PIN baru tidak sama.'; return; }
+      if (!validPin(a)) { msg.textContent = 'The new PIN must be 4–6 digits.'; return; }
+      if (a !== $('#n2', s.el).value) { msg.textContent = 'New PINs don\'t match.'; return; }
       await setPin(a);
       s.close();
-      toast('PIN diganti ✓');
+      toast('PIN changed ✓');
     });
   });
 
   $('#conn', el).addEventListener('click', () => {
     const c = getConfig();
-    const s = sheet(`<h3>URL Web App & API key</h3>
-      <p class="help" style="margin-top:0">Setelah menjalankan rotateApiKey() di Apps Script, tempel key baru di sini dan di shortcut "Diana Capture".</p>
-      <label class="field"><span>URL Web App</span><input class="input" id="url" type="url" autocapitalize="off" spellcheck="false" value="${esc(c.url || '')}"></label>
-      <label class="field"><span>API key baru</span><input class="input" id="key" type="password" autocapitalize="off" spellcheck="false" placeholder="kosongkan jika tidak diganti"></label>
+    const s = sheet(`<h3>Web App URL & API key</h3>
+      <p class="help" style="margin-top:0">After running rotateApiKey() in Apps Script, paste the new key here and in the "Diana Capture" shortcut.</p>
+      <label class="field"><span>Web App URL</span><input class="input" id="url" type="url" autocapitalize="off" spellcheck="false" value="${esc(c.url || '')}"></label>
+      <label class="field"><span>New API key</span><input class="input" id="key" type="password" autocapitalize="off" spellcheck="false" placeholder="leave empty to keep the current key"></label>
       <p class="help" id="msg"></p>
-      <div class="btn-row"><button class="btn secondary" data-close>Batal</button><button class="btn" id="ok">Tes & simpan</button></div>`);
+      <div class="btn-row"><button class="btn secondary" data-close>Cancel</button><button class="btn" id="ok">Test & save</button></div>`);
     $('#ok', s.el).addEventListener('click', async () => {
       const url = $('#url', s.el).value.trim();
       const key = $('#key', s.el).value.trim() || c.key;
       const msg = $('#msg', s.el);
-      msg.textContent = 'Mengetes…';
+      msg.textContent = 'Testing…';
       try {
         await call('ping', {}, { config: { url, key } });
         setConfig({ url, key });
         s.close();
-        toast('Tersimpan ✓');
+        toast('Saved ✓');
         ctx.go('home');
       } catch (e) { msg.textContent = errorText(e); }
     });
   });
 
   $('#logout', el).addEventListener('click', () => {
-    const s = sheet(`<h3>Keluar dari Diana?</h3>
-      <p>URL, API key, PIN, dan cache di HP ini dihapus. Data di Google Sheets tetap aman.</p>
-      <div class="btn-row"><button class="btn secondary" data-close>Batal</button><button class="btn danger" id="ok">Keluar</button></div>`);
+    const s = sheet(`<h3>Sign out of Diana?</h3>
+      <p>The URL, API key, PIN and cache on this phone will be erased. Your data in Google Sheets stays safe.</p>
+      <div class="btn-row"><button class="btn secondary" data-close>Cancel</button><button class="btn danger" id="ok">Sign out</button></div>`);
     $('#ok', s.el).addEventListener('click', async () => {
       await wipeAll();
       location.replace(location.pathname + '#/setup');
@@ -99,7 +99,7 @@ export async function render(el, ctx) {
 }
 
 function maskUrl(u) {
-  if (!u) return 'belum diisi';
+  if (!u) return 'not set';
   const m = u.match(/\/s\/([^/]+)\//);
   return m ? `…/s/${m[1].slice(0, 6)}…${m[1].slice(-4)}/exec` : u.slice(0, 40);
 }

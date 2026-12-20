@@ -3,8 +3,8 @@ import { esc, fullDate, rp } from '../format.js';
 import { $, sheet } from '../ui.js';
 
 const STATUSES = [
-  ['', 'Semua'], ['parsed', 'Terbaca'], ['failed', 'Gagal'], ['context_only', 'Konteks'],
-  ['ignored', 'Diabaikan'], ['duplicate', 'Dobel']
+  ['', 'All'], ['parsed', 'Parsed'], ['failed', 'Failed'], ['context_only', 'Context'],
+  ['ignored', 'Ignored'], ['duplicate', 'Duplicate']
 ];
 const LABEL = Object.fromEntries(STATUSES);
 
@@ -14,11 +14,11 @@ export async function render(el, ctx, route) {
   let items = [];
 
   el.innerHTML = `
-    <a href="#/more" class="btn ghost" style="width:auto;padding-left:0">‹ Lainnya</a>
+    <a href="#/more" class="btn ghost" style="width:auto;padding-left:0">‹ More</a>
     <h1 class="page-title">Raw Inbox</h1>
-    <p class="page-sub">Semua notifikasi yang dikirim Shortcut, termasuk yang diabaikan. Bahan untuk template parser di Fase 1.</p>
+    <p class="page-sub">Every notification the Shortcut sent, including ignored ones. Source material for parser templates in Phase 1.</p>
     <div class="chips scroll" id="st"></div>
-    <div id="list" style="margin-top:12px"><div class="empty">Memuat…</div></div>`;
+    <div id="list" style="margin-top:12px"><div class="empty">Loading…</div></div>`;
 
   const paintChips = (counts = {}) => {
     $('#st', el).innerHTML = STATUSES.map(([v, l]) => {
@@ -35,10 +35,10 @@ export async function render(el, ctx, route) {
       paintChips(res.counts);
       $('#list', el).innerHTML = items.length
         ? `<div class="list">${items.map((r) => `<button class="row" data-id="${esc(r.id)}">
-            <span class="main"><div class="t1">${esc(r.source_app)} · ${esc(r.title || '(tanpa judul)')}</div>
+            <span class="main"><div class="t1">${esc(r.source_app)} · ${esc(r.title || '(no title)')}</div>
             <div class="t2">${esc(r.body)}</div></span>
             <span class="small ${r.parse_status === 'failed' ? 'amt out' : 'muted'}" style="text-align:right">${esc(LABEL[r.parse_status] || r.parse_status)}<br>${esc(fullDate(r.received_at))}</span></button>`).join('')}</div>`
-        : '<div class="empty">Belum ada notifikasi di sini.</div>';
+        : '<div class="empty">No notifications here yet.</div>';
     } catch (e) {
       $('#list', el).innerHTML = `<div class="empty">${esc(errorText(e))}</div>`;
     }
@@ -59,19 +59,19 @@ export async function render(el, ctx, route) {
     const pr = r.parse_result || {};
     sheet(`<h3>${esc(r.source_app)}</h3>
       <dl class="kv">
-        <dt>Diterima</dt><dd>${esc(fullDate(r.received_at))}</dd>
+        <dt>Received</dt><dd>${esc(fullDate(r.received_at))}</dd>
         <dt>Status</dt><dd>${esc(LABEL[r.parse_status] || r.parse_status)}${pr.reason ? ' · ' + esc(pr.reason) : ''}</dd>
-        ${pr.amount ? `<dt>Nominal</dt><dd>${rp(pr.amount)} ${pr.direction ? '(' + (pr.direction === 'in' ? 'masuk' : 'keluar') + ')' : ''}</dd>` : ''}
+        ${pr.amount ? `<dt>Amount</dt><dd>${rp(pr.amount)} ${pr.direction ? '(' + (pr.direction === 'in' ? 'in' : 'out') + ')' : ''}</dd>` : ''}
         ${pr.merchant_raw ? `<dt>Merchant</dt><dd>${esc(pr.merchant_raw)}</dd>` : ''}
-        ${pr.account_id ? `<dt>Akun</dt><dd>${esc(pr.account_id)}</dd>` : ''}
-        ${pr.balance_after ? `<dt>Saldo</dt><dd>${rp(pr.balance_after)}</dd>` : ''}
+        ${pr.account_id ? `<dt>Account</dt><dd>${esc(pr.account_id)}</dd>` : ''}
+        ${pr.balance_after ? `<dt>Balance</dt><dd>${rp(pr.balance_after)}</dd>` : ''}
         <dt>Parser</dt><dd>${esc(r.parser_version)}</dd>
       </dl>
-      <div class="small muted" style="margin-top:12px">Judul</div><pre class="raw">${esc(r.title)}</pre>
-      ${r.subtitle ? `<div class="small muted" style="margin-top:8px">Subjudul</div><pre class="raw">${esc(r.subtitle)}</pre>` : ''}
-      <div class="small muted" style="margin-top:8px">Isi</div><pre class="raw">${esc(r.body)}</pre>
-      <details style="margin-top:10px"><summary class="small muted">Hasil parser (JSON)</summary><pre class="raw">${esc(JSON.stringify(pr, null, 2))}</pre></details>
-      <div class="btn-row"><button class="btn secondary" data-close>Tutup</button></div>`);
+      <div class="small muted" style="margin-top:12px">Title</div><pre class="raw">${esc(r.title)}</pre>
+      ${r.subtitle ? `<div class="small muted" style="margin-top:8px">Subtitle</div><pre class="raw">${esc(r.subtitle)}</pre>` : ''}
+      <div class="small muted" style="margin-top:8px">Body</div><pre class="raw">${esc(r.body)}</pre>
+      <details style="margin-top:10px"><summary class="small muted">Parser result (JSON)</summary><pre class="raw">${esc(JSON.stringify(pr, null, 2))}</pre></details>
+      <div class="btn-row"><button class="btn secondary" data-close>Close</button></div>`);
   });
 
   paintChips();

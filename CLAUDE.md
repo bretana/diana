@@ -1,45 +1,60 @@
-# Diana — catatan untuk Claude Code
+# Diana — notes for Claude Code
 
-Pencatat keuangan pribadi (satu pengguna) untuk iPhone: notifikasi iOS → Shortcut → Apps Script Web App →
-Google Sheets; tampilan berupa PWA di GitHub Pages (https://bretana.github.io/diana/). Bahasa UI: Indonesia, kasual.
-PRD lengkap ada pada pemilik (tidak di repo publik); minta pemilik menempelkannya bila perlu detail.
+Single-user personal money tracker for iPhone: iOS notification → Shortcut → Apps Script Web App →
+Google Sheets; the UI is a PWA on GitHub Pages (https://bretana.github.io/diana/).
+The full PRD is with the owner (not in the public repo); ask the owner to paste it when details are needed.
+
+## Language
+- **App UI and bot replies: English** (owner's decision, overrides the PRD's "Bahasa UI: Indonesia").
+  This covers PWA screens, toasts, errors, Telegram replies, Shortcut notify texts, seed category/account names
+  and Apps Script logs. Talk to the owner in English.
+- Money format: `Rp25,000`, short `Rp1.2M` / `Rp800K`. Months: English (`25 Nov – 24 Dec`).
+- Keep Indonesian where it is *data*, not UI: notification-parser keywords (`berhasil`, `didebit`, `transfer ke` …),
+  ignore words, keyword rules matching Indonesian merchants, and amount input like `2rb` / `1,5jt` (still accepted
+  alongside `2k` / `1.5m`). Telegram accepts `/balance` `/undo` plus the old `/saldo` `/batal`.
+- `setup()` renames rows that still carry an old Indonesian seed name (`DianaSchema.legacyNames`) to English;
+  names the owner edited are kept. Category/account **ids** stay Indonesian (stable keys).
+- `docs/setup-guide.md` and `docs/shortcuts-guide.md` are still in Indonesian.
 
 ## Status
-- **Fase 0 (fondasi & penangkapan): kode selesai & ter-deploy ke GitHub Pages.**
-- **Bagian A (Apps Script) & E (Telegram) dari `docs/setup-guide.md` SUDAH selesai**: spreadsheet "Diana" dibuat,
-  `dist/Code.gs` ter-deploy, `setup()`/`showApiKey()` jalan, Web App dideploy (Execute as Me / Anyone) dan
+- **Phase 0 (foundation & capture): code done and deployed to GitHub Pages.**
+- **Parts A (Apps Script) & E (Telegram) of `docs/setup-guide.md` are DONE**: "Diana" spreadsheet created,
+  `dist/Code.gs` deployed, `setup()`/`showApiKey()` run, Web App deployed (Execute as Me / Anyone) and
   Script Properties (`API_KEY`, `SPREADSHEET_ID`, `WEBAPP_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`)
-  terisi; webhook Telegram ter-set dan sudah dites manual (`ngopi 25000` berhasil dibalas bot).
-- Belum: pasang PWA + Shortcuts di iPhone asli (bagian C & D), dan uji acceptance di iPhone asli.
-- Jangan mulai Fase 1 sebelum acceptance Fase 0 lulus dan pemilik konfirmasi.
+  set; Telegram webhook set and tested manually (`ngopi 25000` got a bot reply).
+- After the English switch the owner must re-paste `dist/Code.gs`, redeploy (Manage deployments → edit →
+  New version) and run `setup()` once so the existing sheet's names become English.
+- Not yet: install the PWA + Shortcuts on the real iPhone (parts C & D), and run acceptance on the real iPhone.
+- Do not start Phase 1 before Phase 0 acceptance passes and the owner confirms.
 
-## Langkah berikutnya
-Ikuti `docs/setup-guide.md` bagian C (pasang PWA di iPhone via Safari → Add to Home Screen, isi URL Web App +
-API key dari PWA wizard) lalu D (`docs/shortcuts-guide.md`, iOS Shortcuts). Ini butuh iPhone fisik pemilik,
-bukan Chrome.
-- Jangan menyalin API key / token ke chat, commit, atau URL. Biarkan pemilik yang menyalinnya ke PWA & Shortcut.
-- Layar izin Google ("Allow") dan BotFather dikerjakan pemilik sendiri.
+## Next steps
+Follow `docs/setup-guide.md` part C (install the PWA on iPhone via Safari → Add to Home Screen, enter the Web App
+URL + API key in the PWA wizard), then D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's
+physical iPhone, not Chrome.
+- Never copy the API key / tokens into chat, commits or URLs. The owner copies them into the PWA & Shortcut.
+- Google permission screens ("Allow") and BotFather are done by the owner.
 
-## Aturan wajib (dari PRD)
-1. Jangan mengarang format notifikasi bank/e-wallet. Fixture di `tests/fixtures` FIKTIF. Template parser per app
-   dibuat dari teks asli di Raw Inbox (Fase 1).
-2. Biaya nol: tidak ada layanan/AI/server berbayar.
-3. Semua nominal integer rupiah.
-4. Logika inti = pure function di `backend/core/`, diuji di Node.
-5. Tidak ada data sensitif di URL; semua request POST body JSON. (Pengecualian yang disetujui pemilik:
-   secret webhook Telegram di query `?s=`, karena Apps Script tidak bisa membaca header.)
-6. Jangan commit API key, token Telegram, Spreadsheet ID, Script ID (`.clasp.json` di-gitignore).
-7. Kerjakan per fase; tanyakan yang ambigu, jangan menebak.
+## Mandatory rules (from the PRD)
+1. Never invent bank/e-wallet notification formats. Fixtures in `tests/fixtures` are FICTITIOUS. Per-app parser
+   templates are built from real text in the Raw Inbox (Phase 1).
+2. Zero cost: no paid services/AI/servers.
+3. All amounts are integer rupiah.
+4. Core logic = pure functions in `backend/core/`, tested in Node.
+5. No sensitive data in URLs; every request is POST with a JSON body. (Owner-approved exception: Telegram
+   webhook secret in query `?s=`, because Apps Script cannot read headers.)
+6. Never commit the API key, Telegram token, Spreadsheet ID or Script ID (`.clasp.json` is gitignored).
+7. Work phase by phase; ask when something is ambiguous, don't guess.
 
-## Keputusan kecil (pemilik: "bebas")
-- Secret webhook Telegram di URL: dipakai.
-- Keyword: vape, Indomaret, Alfamart → Belanja Pribadi & Toiletries (minimarket prioritas rendah);
-  Gojek/Grab → Transport. Kamus tracker lama tidak tersedia; tambah keyword baru di tab KeywordRules / layar Aturan (Fase 1).
+## Small decisions (owner: "up to you")
+- Telegram webhook secret in the URL: used.
+- Keywords: vape, Indomaret, Alfamart → Personal Shopping & Toiletries (minimarkets low priority);
+  Gojek/Grab → Transport. English words (coffee, parking, fuel …) were added for typed entries.
+  The old tracker's dictionary is unavailable; add new keywords in the KeywordRules tab / Rules screen (Phase 1).
 
-## Kode
-- Backend Apps Script: semua file berbagi satu global scope. `repo.gs` satu-satunya yang menyentuh SpreadsheetApp.
-  Modul core berbentuk `var DianaX = (function(){...})();` tanpa dependensi saat load.
-- Setelah mengubah `backend/`, jalankan `npm run bundle` (CI memeriksa `dist/Code.gs` sinkron).
-- `npm test` (emulator Apps Script di `tools/gas-mock.js`), `npm run dev` (PWA + backend emulator di :8787).
-- PWA: vanilla ES modules tanpa build; daftar file shell ada di `pwa/sw.js` (naikkan VERSION saat mengubah shell).
-- Commit/push ke `main` langsung (repo pribadi pemilik, tanpa PR).
+## Code
+- Apps Script backend: all files share one global scope. `repo.gs` is the only file touching SpreadsheetApp.
+  Core modules are `var DianaX = (function(){...})();` with no load-time dependencies.
+- After changing `backend/`, run `npm run bundle` (CI checks `dist/Code.gs` is in sync).
+- `npm test` (Apps Script emulator in `tools/gas-mock.js`), `npm run dev` (PWA + emulated backend on :8787).
+- PWA: vanilla ES modules, no build; the shell file list is in `pwa/sw.js` (bump VERSION when the shell changes).
+- Commit/push straight to `main` (owner's repo, no PRs).

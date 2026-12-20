@@ -71,7 +71,7 @@ async function render() {
     await view.render(appEl, ctx, { name, params, isCurrent: () => seq === renderSeq });
   } catch (e) {
     console.error(e);
-    appEl.innerHTML = `<div class="empty">Ada masalah: ${errorText(e)}</div>`;
+    appEl.innerHTML = `<div class="empty">Something went wrong: ${errorText(e)}</div>`;
   }
 }
 
@@ -96,17 +96,17 @@ function showLock() {
   let entered = '';
   let timer = null;
   el.hidden = false;
-  el.innerHTML = `<img src="icons/icon-192.png" alt="" class="lock-logo"><h1>Diana</h1><p id="lockMsg">Masukkan PIN</p>
+  el.innerHTML = `<img src="icons/icon-192.png" alt="" class="lock-logo"><h1>Diana</h1><p id="lockMsg">Enter your PIN</p>
     <div class="dots" id="lockDots">${'<i></i>'.repeat(len)}</div>
     <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-k="${n}">${n}</button>`).join('')}
-    <span></span><button data-k="0">0</button><button data-k="del" aria-label="Hapus">⌫</button></div>`;
+    <span></span><button data-k="0">0</button><button data-k="del" aria-label="Delete">⌫</button></div>`;
   const dots = $('#lockDots', el);
   const msg = $('#lockMsg', el);
   const paint = () => $$('i', dots).forEach((d, i) => d.classList.toggle('on', i < entered.length));
   const lockoutTick = () => {
     const r = lockoutRemaining();
-    if (r > 0) { msg.textContent = `Terlalu banyak salah. Coba lagi dalam ${r} dtk.`; timer = setTimeout(lockoutTick, 1000); }
-    else { msg.textContent = 'Masukkan PIN'; timer = null; }
+    if (r > 0) { msg.textContent = `Too many wrong attempts. Try again in ${r}s.`; timer = setTimeout(lockoutTick, 1000); }
+    else { msg.textContent = 'Enter your PIN'; timer = null; }
   };
   if (lockoutRemaining() > 0) lockoutTick();
 
@@ -135,7 +135,7 @@ function showLock() {
       dots.classList.add('shake');
       paint();
       if (res.lockout) lockoutTick();
-      else msg.textContent = `PIN salah. Sisa ${res.remaining} percobaan.`;
+      else msg.textContent = `Wrong PIN. ${res.remaining} attempts left.`;
     };
   });
 }

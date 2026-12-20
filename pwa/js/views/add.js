@@ -14,22 +14,22 @@ export async function render(el, ctx) {
 
   el.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between">
-      <a href="#/home" class="btn ghost" style="width:auto">✕ Batal</a>
-      <strong>Catat transaksi</strong><span style="width:70px"></span>
+      <a href="#/home" class="btn ghost" style="width:auto">✕ Cancel</a>
+      <strong>Add transaction</strong><span style="width:70px"></span>
     </div>
-    <div class="seg" id="dir"><button data-d="out" aria-pressed="true">Keluar</button><button data-d="in" aria-pressed="false">Masuk</button></div>
+    <div class="seg" id="dir"><button data-d="out" aria-pressed="true">Expense</button><button data-d="in" aria-pressed="false">Income</button></div>
     <div class="amount-display num zero" id="amt">Rp0</div>
     <div id="quick" class="chips scroll" style="margin:8px -16px 4px"></div>
     <div class="keypad" id="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-k="${n}">${n}</button>`).join('')}
-      <button data-k="000">000</button><button data-k="0">0</button><button data-k="del" aria-label="Hapus">⌫</button></div>
-    <h2 class="section">Kategori</h2>
+      <button data-k="000">000</button><button data-k="0">0</button><button data-k="del" aria-label="Delete">⌫</button></div>
+    <h2 class="section">Category</h2>
     <div class="chips" id="cats"></div>
-    <h2 class="section">Detail (opsional)</h2>
-    <label class="field"><span>Akun</span><select class="input" id="acc">${b.accounts.filter((a) => a.active).map((a) => `<option value="${esc(a.id)}" ${a.id === 'cash' ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
-    <label class="field"><span>Keterangan / merchant</span><input class="input" id="merchant" maxlength="80" placeholder="mis. Parkir kantor" autocomplete="off"></label>
-    <label class="field"><span>Waktu</span><input class="input" id="when" type="datetime-local" value="${localInputValue()}"></label>
-    <label class="field"><span>Catatan</span><input class="input" id="note" maxlength="300" autocomplete="off"></label>
-    <button class="btn" id="save" disabled>Simpan</button>`;
+    <h2 class="section">Details (optional)</h2>
+    <label class="field"><span>Account</span><select class="input" id="acc">${b.accounts.filter((a) => a.active).map((a) => `<option value="${esc(a.id)}" ${a.id === 'cash' ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+    <label class="field"><span>Description / merchant</span><input class="input" id="merchant" maxlength="80" placeholder="e.g. Office parking" autocomplete="off"></label>
+    <label class="field"><span>Time</span><input class="input" id="when" type="datetime-local" value="${localInputValue()}"></label>
+    <label class="field"><span>Note</span><input class="input" id="note" maxlength="300" autocomplete="off"></label>
+    <button class="btn" id="save" disabled>Save</button>`;
 
   const amtEl = $('#amt', el);
   const saveBtn = $('#save', el);
@@ -44,7 +44,7 @@ export async function render(el, ctx) {
     const list = sortedCats(s.direction === 'in' ? 'income' : 'expense');
     const shown = s.showAll ? list : list.slice(0, 8);
     $('#cats', el).innerHTML = shown.map((c) => `<button class="chip" data-c="${esc(c.id)}" aria-pressed="${c.id === s.category_id}">${esc(c.icon)} ${esc(c.name)}</button>`).join('') +
-      (!s.showAll && list.length > 8 ? '<button class="chip" data-more="1">Lainnya…</button>' : '');
+      (!s.showAll && list.length > 8 ? '<button class="chip" data-more="1">More…</button>' : '');
     paintAmount();
   };
 
@@ -102,7 +102,7 @@ export async function render(el, ctx) {
     if (saveBtn.disabled) return;
     s.saving = true;
     paintAmount();
-    saveBtn.textContent = 'Menyimpan…';
+    saveBtn.textContent = 'Saving…';
     try {
       const tx = await call('tx.create', {
         amount: s.amount, direction: s.direction, category_id: s.category_id,
@@ -116,7 +116,7 @@ export async function render(el, ctx) {
     } catch (e) {
       toast(errorText(e));
       s.saving = false;
-      saveBtn.textContent = 'Simpan';
+      saveBtn.textContent = 'Save';
       paintAmount();
     }
   });

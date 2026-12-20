@@ -5,13 +5,18 @@ export class ApiError extends Error {
 }
 
 const MESSAGES = {
-  unauthorized: 'API key ditolak. Cek lagi key di Pengaturan.',
-  not_setup: 'Backend belum di-setup. Jalankan setup() di Apps Script.',
-  busy: 'Server sedang sibuk, coba lagi sebentar.',
-  network: 'Tidak bisa terhubung. Cek internet atau URL Web App.',
-  timeout: 'Server terlalu lama menjawab.',
-  invalid_amount: 'Nominal tidak valid.',
-  server_error: 'Ada error di server. Lihat tab Errors di spreadsheet.'
+  unauthorized: 'API key rejected. Check the key in Settings.',
+  not_setup: 'Backend is not set up. Run setup() in Apps Script.',
+  busy: 'Server is busy, try again in a moment.',
+  network: 'Can\'t connect. Check your internet or the Web App URL.',
+  timeout: 'The server took too long to respond.',
+  invalid_amount: 'Invalid amount.',
+  server_error: 'Server error. See the Errors tab in the spreadsheet.',
+  not_configured: 'Web App URL and API key are not set.',
+  bad_response: 'Unexpected response from the server.',
+  invalid_category: 'Invalid category.',
+  invalid_account: 'Invalid account.',
+  invalid_balance: 'Invalid balance.'
 };
 export const errorText = (e) => MESSAGES[e?.code] || e?.code || String(e);
 

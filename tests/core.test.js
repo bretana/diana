@@ -105,7 +105,8 @@ test('tipe khusus', () => {
 
 test('nominal ketikan (manual/Telegram)', () => {
   const cases = [['25000', 25000], ['25.000', 25000], ['2rb', 2000], ['100k', 100000], ['1,5jt', 1500000],
-    ['1.5jt', 1500000], ['1.500rb', 1500000], ['Rp 25.000,00', 25000], ['abc', null], ['0', null]];
+    ['1.5jt', 1500000], ['1.500rb', 1500000], ['Rp 25.000,00', 25000], ['abc', null], ['0', null],
+    ['25,000', 25000], ['2k', 2000], ['1.5m', 1500000], ['2M', 2000000]];
   for (const [t, e] of cases) assert.equal(DianaUtil.parseAmountText(t), e, t);
 });
 
@@ -133,10 +134,10 @@ test('kategorisasi: keyword, gaji, default, tipe sistem', () => {
 test('periode fallback tanggal 25', () => {
   const a = DianaPeriod.fallbackFor('2026-12-20T09:00:00+07:00', 25);
   assert.equal(a.id, 'P2026-11');
-  assert.equal(a.label, '25 Nov – 24 Des');
+  assert.equal(a.label, '25 Nov – 24 Dec');
   const b = DianaPeriod.fallbackFor('2026-12-25T00:00:00+07:00', 25);
   assert.equal(b.id, 'P2026-12');
-  assert.equal(b.label, '25 Des – 24 Jan');
+  assert.equal(b.label, '25 Dec – 24 Jan');
   assert.equal(b.days, 31);
   // 24 Des 23:59 WIB = 16:59 UTC -> masih periode November
   assert.equal(DianaPeriod.fallbackFor('2026-12-24T16:59:00Z', 25).id, 'P2026-11');
