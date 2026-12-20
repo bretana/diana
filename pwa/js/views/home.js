@@ -67,16 +67,16 @@ function view(b, note) {
   const recent = b.recent.slice(0, 8);
   return `
   <div style="display:flex;justify-content:space-between;align-items:center">
-    <span class="period-chip">📅 ${esc(p.label)} · hari ke-${p.progress.day} dari ${p.days}</span>
+    <span class="period-chip">${esc(p.label)} · <b>hari ke-${p.progress.day}</b> dari ${p.days}</span>
     <button class="btn ghost small" id="refreshBtn" style="width:auto" aria-label="Perbarui">↻</button>
   </div>
   <div class="small muted" id="syncState" style="margin:6px 4px 14px">${syncLabel(note)}</div>
   ${banners.join('')}
   <div class="grid2">
-    <div class="card stat hero"><div class="label">Keluar periode ini</div><div class="value num">${rp(s.out)}</div>
+    <div class="card stat hero ink"><div class="label">Keluar periode ini</div><div class="value num">${rp(s.out)}</div>
       <div class="hint">Hari ini ${rpShort(s.today_out)} · Minggu ini ${rpShort(s.week_out)}</div></div>
-    <div class="card stat"><div class="label">Masuk</div><div class="value num" style="color:var(--in)">${rpShort(s.in)}</div></div>
-    <div class="card stat"><div class="label">${s.net >= 0 ? 'Surplus' : 'Defisit'}</div><div class="value num" style="color:${s.net >= 0 ? 'var(--in)' : 'var(--out)'}">${rpShort(Math.abs(s.net))}</div></div>
+    <div class="card stat"><div class="label">Masuk</div><div class="value num">${rpShort(s.in)}</div></div>
+    <div class="card stat"><div class="label">${s.net >= 0 ? 'Surplus' : 'Defisit'}</div><div class="value num" style="color:${s.net >= 0 ? 'var(--gold)' : 'var(--out)'}">${rpShort(Math.abs(s.net))}</div></div>
     <div class="card stat hero"><div class="label">Proyeksi keluar akhir periode</div><div class="value num" style="font-size:22px">${rp(s.projection)}</div>
       <div class="hint">Berdasarkan rata-rata harian. Sisa ${p.progress.remaining} hari.</div></div>
   </div>

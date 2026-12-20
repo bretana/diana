@@ -96,7 +96,7 @@ function showLock() {
   let entered = '';
   let timer = null;
   el.hidden = false;
-  el.innerHTML = `<h1>Diana</h1><p id="lockMsg">Masukkan PIN</p>
+  el.innerHTML = `<img src="icons/icon-192.png" alt="" class="lock-logo"><h1>Diana</h1><p id="lockMsg">Masukkan PIN</p>
     <div class="dots" id="lockDots">${'<i></i>'.repeat(len)}</div>
     <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-k="${n}">${n}</button>`).join('')}
     <span></span><button data-k="0">0</button><button data-k="del" aria-label="Hapus">⌫</button></div>`;

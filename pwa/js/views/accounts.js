@@ -20,7 +20,7 @@ export async function render(el, ctx, route) {
     <div class="grid2">
       <div class="card stat"><div class="label">Aset</div><div class="value num">${rp(totalA)}</div></div>
       <div class="card stat"><div class="label">Utang</div><div class="value num" style="color:var(--out)">${rp(totalD)}</div></div>
-      <div class="card stat hero"><div class="label">Kekayaan bersih</div><div class="value num">${rp(totalA - totalD)}</div></div>
+      <div class="card stat hero ink"><div class="label">Kekayaan bersih</div><div class="value num">${rp(totalA - totalD)}</div></div>
     </div>
     <h2 class="section">Aset</h2><div class="list">${assets.map(row).join('')}</div>
     <h2 class="section">Utang</h2><div class="list">${debts.map(row).join('')}</div>

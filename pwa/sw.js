@@ -1,6 +1,6 @@
 /* Diana service worker: cache app shell agar bisa dibuka offline.
  * Request API (script.google.com) tidak disentuh. Antrean tulis offline = Fase 4. */
-const VERSION = 'diana-shell-v2';
+const VERSION = 'diana-shell-v3';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/api.js', 'js/store.js', 'js/pin.js', 'js/ui.js', 'js/format.js',

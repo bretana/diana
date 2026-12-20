@@ -1,15 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
- <defs>
-  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1f6b4f"/><stop offset="1" stop-color="#0c3324"/></linearGradient>
-  <linearGradient id="card" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fbf7ec"/><stop offset="1" stop-color="#e8e0cc"/></linearGradient>
-  <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd98a"/><stop offset="1" stop-color="#e3a23a"/></linearGradient>
- </defs>
+ <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2725"/><stop offset="1" stop-color="#151413"/></linearGradient></defs>
  <rect width="1024" height="1024" fill="url(#bg)"/>
- <!-- dompet -->
- <rect x="232" y="352" width="560" height="384" rx="72" fill="url(#card)"/>
- <path d="M232 440 Q232 352 320 352 H700 Q760 352 772 300 L780 270 Q700 250 640 270 L300 330 Q240 345 232 400 Z" fill="#cfc4a9"/>
- <rect x="590" y="486" width="202" height="116" rx="58" fill="#1f6b4f"/>
- <circle cx="648" cy="544" r="26" fill="url(#gold)"/>
- <!-- badge notifikasi -->
- <circle cx="760" cy="330" r="74" fill="url(#gold)" stroke="#11402e" stroke-width="22"/>
+ <rect x="236" y="258" width="552" height="214" rx="64" fill="#f3ead8" opacity=".35"/>
+ <rect x="196" y="388" width="632" height="250" rx="72" fill="#f3ead8"/>
+ <rect x="252" y="446" width="134" height="134" rx="36" fill="#151413"/>
+ <text x="319" y="537" font-family="Helvetica, Arial, sans-serif" font-weight="800" font-size="76" fill="#f3ead8" text-anchor="middle">D</text>
+ <rect x="424" y="458" width="300" height="40" rx="20" fill="#151413"/>
+ <rect x="424" y="530" width="196" height="34" rx="17" fill="#151413" opacity=".45"/>
+ <rect x="276" y="700" width="472" height="66" rx="33" fill="#f3ead8" opacity=".18"/>
 </svg>
