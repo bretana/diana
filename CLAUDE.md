@@ -21,14 +21,15 @@ deploy Web App "Execute as Me / Anyone", isi Script Property `WEBAPP_URL`), lalu
 2. Biaya nol: tidak ada layanan/AI/server berbayar.
 3. Semua nominal integer rupiah.
 4. Logika inti = pure function di `backend/core/`, diuji di Node.
-5. Tidak ada data sensitif di URL; semua request POST body JSON. (Pengecualian yang menunggu persetujuan pemilik:
+5. Tidak ada data sensitif di URL; semua request POST body JSON. (Pengecualian yang disetujui pemilik:
    secret webhook Telegram di query `?s=`, karena Apps Script tidak bisa membaca header.)
 6. Jangan commit API key, token Telegram, Spreadsheet ID, Script ID (`.clasp.json` di-gitignore).
 7. Kerjakan per fase; tanyakan yang ambigu, jangan menebak.
 
-## Pertanyaan terbuka ke pemilik
-- Setuju secret Telegram di URL webhook?
-- Kamus keyword tracker lama lengkap; kategori untuk vape, Indomaret, Alfamart; Gojek/Grab → Transport sudah benar?
+## Keputusan kecil (pemilik: "bebas")
+- Secret webhook Telegram di URL: dipakai.
+- Keyword: vape, Indomaret, Alfamart → Belanja Pribadi & Toiletries (minimarket prioritas rendah);
+  Gojek/Grab → Transport. Kamus tracker lama tidak tersedia; tambah keyword baru di tab KeywordRules / layar Aturan (Fase 1).
 
 ## Kode
 - Backend Apps Script: semua file berbagi satu global scope. `repo.gs` satu-satunya yang menyentuh SpreadsheetApp.

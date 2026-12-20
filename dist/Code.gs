@@ -501,7 +501,7 @@ var DianaSchema = (function () {
     return { id: c[0], name: c[1], kind: c[2], icon: c[3], order: i + 1, active: true };
   });
 
-  // Bagian 6.6 — hanya yang pemetaannya jelas dari PRD. Kamus lama lengkap menyusul dari pemilik.
+  // Bagian 6.6 — seed awal (diputuskan bersama pemilik). Kamus lama lengkap bisa ditambah lewat tab KeywordRules.
   var keywordRules = [
     ['PARKIR', 'transport', 50, 'word'], ['KRL', 'transport', 50, 'word'], ['MRT', 'transport', 50, 'word'],
     ['KAI', 'transport', 50, 'word'], ['TRANSJAKARTA', 'transport', 50, 'contains'],
@@ -511,6 +511,9 @@ var DianaSchema = (function () {
     ['NGOPI', 'makan', 50, 'word'], ['TEAZZI', 'makan', 50, 'contains'], ['CHAGEE', 'makan', 50, 'contains'],
     ['MIXUE', 'makan', 50, 'contains'],
     ['CETAPHIL', 'belanja_pribadi', 50, 'contains'], ['GILLETTE', 'belanja_pribadi', 50, 'contains'],
+    ['VAPE', 'belanja_pribadi', 50, 'word'],
+    // minimarket: prioritas rendah agar keyword produk yang lebih spesifik menang
+    ['INDOMARET', 'belanja_pribadi', 20, 'contains'], ['ALFAMART', 'belanja_pribadi', 20, 'contains'],
     ['PLN', 'tagihan', 60, 'word'], ['TOKEN', 'tagihan', 40, 'word']
   ].map(function (k) { return { keyword: k[0], category_id: k[1], priority: k[2], match: k[3] }; });
 

@@ -176,3 +176,9 @@ test('ringkasan & saldo seharusnya (aset dan utang)', () => {
   const kred = { id: 'kredivo', opening_balance: 1000000, opening_date: '2026-12-01T00:00:00+07:00', is_liability: true };
   assert.equal(DianaTx.expectedBalance(kred, txs), 1300000);
 });
+
+test('seed keyword: minimarket kalah dari keyword produk', () => {
+  const kctx = { settings, keywordRules: DianaSchema.seed.keywordRules };
+  assert.equal(DianaCategorize.categorize({ type: 'expense', direction: 'out', merchant_norm: 'INDOMARET 123', text: '' }, kctx).category_id, 'belanja_pribadi');
+  assert.equal(DianaCategorize.categorize({ type: 'expense', direction: 'out', merchant_norm: 'MIXUE INDOMARET', text: '' }, kctx).category_id, 'makan');
+});
