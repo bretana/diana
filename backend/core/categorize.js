@@ -1,10 +1,6 @@
 /**
  * Diana — kategorisasi (Bagian 8.7).
- * Fase 0: lapisan tipe sistem, gaji, KeywordRules, default.
- * Fase 1 menambah MerchantRules (lapisan 1), konteks ojol/belanja (lapisan 2), aturan transfer ke orang.
- *
- * categorize({type, direction, amount, merchant_norm, text}, {keywordRules, settings})
- *   -> { category_id, category_source, confidence }
+ * categorize({type, direction, amount, merchant_norm, text}, ctx) -> { category_id, category_source, confidence }
  */
 var DianaCategorize = (function () {
   function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
@@ -39,6 +35,38 @@ var DianaCategorize = (function () {
     return !min || amount >= min;
   }
 
+  // Merchant texts that say nothing about the shop (BCA "Financial Diary" categories etc.): never remembered.
+  var GENERIC_MERCHANTS = ['PAYMENT', 'PEMBAYARAN', 'ACCOUNT TRANSFER', 'TRANSFER REKENING', 'TRANSFER', 'QRIS',
+    'GOPAY', 'OVO', 'DANA', 'SHOPEEPAY', 'TOP UP', 'TOPUP'];
+  function isGenericMerchant(norm) {
+    norm = String(norm || '').trim();
+    return !norm || norm.length < 3 || GENERIC_MERCHANTS.indexOf(norm) >= 0;
+  }
+
+  // Money sent to a person (8.7 layer 4): always reviewed.
+  var TRANSFER_PERSON_RE = /\btransfer\b[^\n]{0,40}?\b(ke|to|kepada)\b|account transfer|transfer rekening|kirim uang|send money/i;
+  function isTransferToPerson(text) { return TRANSFER_PERSON_RE.test(String(text || '')); }
+
+  /** Merchant/text mentions one of owner_names -> transfer to an own account (8.6). */
+  function isOwnerName(hay, settings) {
+    var names = DianaUtil.splitList(settings.owner_names).map(function (w) { return w.toUpperCase(); });
+    return names.some(function (n) { return n && new RegExp('(^|[^A-Z])' + escapeRe(n) + '([^A-Z]|$)').test(hay); });
+  }
+
+  function findMerchantRule(norm, rules) {
+    if (isGenericMerchant(norm)) return null;
+    for (var i = 0; i < (rules || []).length; i++) if (rules[i].merchant_norm === norm) return rules[i];
+    return null;
+  }
+
+  /**
+   * Layers (8.7), first match wins:
+   *   system types -> 1 MerchantRules 0.95 -> (2 context 0.85, applied by core/context.js)
+   *   -> 3 KeywordRules 0.75 -> 4 special (transfer to a person: review) -> 5 salary -> 6 Other 0.2.
+   * Food & Drinks above hangout_threshold is suggested as Entertainment with low confidence.
+   * ctx: { settings, keywordRules, merchantRules, expenseCategoryIds, incomeCategoryIds }
+   * Returns { category_id, category_source, confidence, type? } (type set when the category implies one).
+   */
   function categorize(tx, ctx) {
     ctx = ctx || {};
     var settings = ctx.settings || {};
@@ -52,6 +80,12 @@ var DianaCategorize = (function () {
       case 'cashback': return r('cashback', 'default', 0.9);
     }
 
+    var mr = findMerchantRule(tx.merchant_norm, ctx.merchantRules);
+    if (mr) {
+      var allowed = tx.direction === 'in' ? ctx.incomeCategoryIds : ctx.expenseCategoryIds;
+      if (!allowed || allowed.indexOf(mr.category_id) >= 0) return r(mr.category_id, 'merchant_rule', 0.95);
+    }
+
     if (tx.direction === 'in' && tx.type !== 'refund') {
       if (isSalary(hay, tx.amount || 0, settings)) return r('gaji', 'keyword', 0.9);
       var ki = matchKeyword(hay, ctx.keywordRules, ctx.incomeCategoryIds);
@@ -60,9 +94,20 @@ var DianaCategorize = (function () {
     }
 
     var k = matchKeyword(hay, ctx.keywordRules, ctx.expenseCategoryIds);
-    if (k) return r(k.category_id, 'keyword', 0.75);
+    if (k) {
+      var hangout = DianaUtil.toInt(settings.hangout_threshold, 300000);
+      if (k.category_id === 'makan' && hangout && (tx.amount || 0) >= hangout) return r('hiburan', 'keyword', 0.5);
+      return r(k.category_id, 'keyword', 0.75);
+    }
+    if (tx.direction === 'out' && isTransferToPerson(tx.text)) {
+      if (isOwnerName(hay, settings)) { var own = r('transfer_internal', 'keyword', 0.75); own.type = 'transfer_internal'; return own; }
+      return r('transfer_orang', 'default', 0.5);
+    }
     return r('lain', 'default', 0.2);
   }
 
-  return { categorize: categorize, matchKeyword: matchKeyword, keywordMatches: keywordMatches };
+  return {
+    categorize: categorize, matchKeyword: matchKeyword, keywordMatches: keywordMatches,
+    isGenericMerchant: isGenericMerchant, isTransferToPerson: isTransferToPerson
+  };
 })();

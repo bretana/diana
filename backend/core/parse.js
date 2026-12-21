@@ -1,7 +1,7 @@
 /**
  * Diana — parser notifikasi (Bagian 8.1 langkah 3 & 8.2).
- * PURE. Fase 0: hanya parser generik. Template per app (ParserTemplates) masuk di Fase 1
- * dan diisi dari teks notifikasi ASLI di Raw Inbox, bukan dikarang.
+ * PURE. Per-app templates (ctx.templates, see core/templates.js) run first; the generic parser is the
+ * fallback. Templates are written from REAL notification texts in the Raw Inbox, never invented.
  *
  * parse(input, ctx)
  *   input: { source_app, title, subtitle, body }
@@ -203,6 +203,24 @@ var DianaParse = (function () {
     var app = resolveApp(input.source_app, full, accounts, settings);
     var amt = parseAmount(full);
     var hasCurrency = CURRENCY_RE.test(full);
+
+    // 8.2 step 1: per-app templates first (only for account apps)
+    if (app.role === 'account' && ctx.templates && ctx.templates.length) {
+      var tm = DianaTemplates.match(ctx.templates, input.source_app, full);
+      if (tm) {
+        var tf = tm.fields;
+        var tst = detectStatus(full);
+        var tAccount = tm.template.account_id || app.account_id;
+        var tType = tm.template.type_hint || (tf.direction === 'in' ? 'income' : 'expense');
+        return assign(base, {
+          kind: 'transaction', amount: tf.amount, direction: tf.direction, direction_conflict: false,
+          status: tst.status, merchant_raw: tf.merchant_raw, bank_category: tf.bank_category,
+          topup_from: tf.topup_from || null, type_hint: tType, counterpart_hint: null, account_id: tAccount,
+          balance_after: tf.balance_after !== null ? tf.balance_after : amt.balance_after,
+          confidence: 1, template_id: tm.template.id, parser_version: 'tpl:' + tm.template.id
+        });
+      }
+    }
 
     if (amt.amount === null) {
       if (app.role === 'account' && hasCurrency) return assign(base, { kind: 'failed', reason: 'no_amount', account_id: app.account_id, balance_after: amt.balance_after });

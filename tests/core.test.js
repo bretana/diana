@@ -203,3 +203,25 @@ test('findCrossAppMatch: same account/direction/amount from another app within t
   const linked = raws.concat([{ source_app: 'mBCA', parse_status: 'duplicate', transaction_id: 't1', received_at: m(1), parse_result_json: pr(50) }]);
   assert.equal(find(cand(), linked, 180000), null);
 });
+
+test('templates: amounts as banks write them', () => {
+  const { DianaTemplates } = core;
+  for (const [s, v] of [['50,000.00', 50000], ['50.00', 50], ['25.000', 25000], ['1.250.000', 1250000], ['25.000,00', 25000], ['1.000', 1000]]) {
+    assert.equal(DianaTemplates.amountOf(s), v, s);
+  }
+  const tpls = DianaTemplates.effective([{ id: 'tpl_ovo_topup_fee', active: 'false', match_regex: 'x', source_app: 'OVO' }]);
+  assert.ok(!tpls.some(t => t.id === 'tpl_ovo_topup_fee'), 'sheet row overrides (switches off) a builtin');
+  const r = plain(DianaParse.parse({ source_app: 'myBCA', title: 'Financial Diary', body: 'You spent IDR 50,000.00 at Payment.' },
+    Object.assign({ templates: DianaTemplates.effective([]) }, ctx)));
+  assert.equal(r.amount, 50000);
+  assert.equal(r.direction, 'out');
+  assert.equal(r.bank_category, 'Payment');
+  assert.equal(r.template_id, 'tpl_mybca_spent');
+});
+
+test('context: service, merchant and category from the text', () => {
+  const { DianaMatch } = core;
+  assert.deepEqual(plain(DianaMatch.contextInfo('Gojek', F.F6.body)), { service: 'GoFood', merchant: 'Warung Bu Sri', category_id: 'makan' });
+  assert.equal(DianaMatch.contextInfo('Grab', 'GrabBike Rp15.000').category_id, 'transport');
+  assert.equal(DianaMatch.contextInfo('Tokopedia', 'Pembayaran Rp99.000').category_id, null);
+});

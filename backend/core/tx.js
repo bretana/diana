@@ -41,7 +41,7 @@ var DianaTx = (function () {
       source: f.source,
       raw_ids: f.raw_ids || '',
       linked_id: f.linked_id || '',
-      split_parent_id: '',
+      split_parent_id: f.split_parent_id || '',
       installment_plan_id: '',
       is_large_oneoff: large,
       exclude_from_avg: large,

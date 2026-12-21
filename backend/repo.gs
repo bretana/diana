@@ -137,6 +137,15 @@ var Repo = (function () {
     return next;
   }
 
+  /** Delete the row with this key (default field 'id'). Returns the removed object or null. */
+  function remove(table, keyValue, keyField) {
+    var current = findBy(table, keyField || 'id', keyValue);
+    if (!current) return null;
+    sheet(table).deleteRow(current._row);
+    delete cache_[table];
+    return current;
+  }
+
   function newId(prefix) {
     var rnd = Math.floor(Math.random() * 1679616).toString(36);
     while (rnd.length < 4) rnd = '0' + rnd;
@@ -201,7 +210,7 @@ var Repo = (function () {
   function resetRequestCache() { cache_ = {}; headers_ = {}; }
 
   return {
-    all: all, tail: tail, insert: insert, update: update, findBy: findBy, newId: newId,
+    all: all, tail: tail, insert: insert, update: update, remove: remove, findBy: findBy, newId: newId,
     settings: settings, setSetting: setSetting, audit: audit, logError: logError, sha256Hex: sha256Hex,
     readCacheGet: readCacheGet, readCachePut: readCachePut, readCacheBust: readCacheBust,
     resetRequestCache: resetRequestCache, userError: userError, strip: strip,

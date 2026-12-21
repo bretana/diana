@@ -65,6 +65,7 @@ class MockSheet {
   getRange(row, col, nr, nc) { return new MockRange(this, row, col, nr || 1, nc || 1); }
   appendRow(arr) { const at = this.getLastRow(); this.rows[at] = arr.map(toCell); return this; }
   setFrozenRows() { return this; }
+  deleteRow(i) { this.rows.splice(i - 1, 1); return this; }
 }
 
 class MockSpreadsheet {

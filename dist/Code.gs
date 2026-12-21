@@ -7,11 +7,7 @@
 // ===== core/categorize.js =====
 /**
  * Diana — kategorisasi (Bagian 8.7).
- * Fase 0: lapisan tipe sistem, gaji, KeywordRules, default.
- * Fase 1 menambah MerchantRules (lapisan 1), konteks ojol/belanja (lapisan 2), aturan transfer ke orang.
- *
- * categorize({type, direction, amount, merchant_norm, text}, {keywordRules, settings})
- *   -> { category_id, category_source, confidence }
+ * categorize({type, direction, amount, merchant_norm, text}, ctx) -> { category_id, category_source, confidence }
  */
 var DianaCategorize = (function () {
   function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
@@ -46,6 +42,38 @@ var DianaCategorize = (function () {
     return !min || amount >= min;
   }
 
+  // Merchant texts that say nothing about the shop (BCA "Financial Diary" categories etc.): never remembered.
+  var GENERIC_MERCHANTS = ['PAYMENT', 'PEMBAYARAN', 'ACCOUNT TRANSFER', 'TRANSFER REKENING', 'TRANSFER', 'QRIS',
+    'GOPAY', 'OVO', 'DANA', 'SHOPEEPAY', 'TOP UP', 'TOPUP'];
+  function isGenericMerchant(norm) {
+    norm = String(norm || '').trim();
+    return !norm || norm.length < 3 || GENERIC_MERCHANTS.indexOf(norm) >= 0;
+  }
+
+  // Money sent to a person (8.7 layer 4): always reviewed.
+  var TRANSFER_PERSON_RE = /\btransfer\b[^\n]{0,40}?\b(ke|to|kepada)\b|account transfer|transfer rekening|kirim uang|send money/i;
+  function isTransferToPerson(text) { return TRANSFER_PERSON_RE.test(String(text || '')); }
+
+  /** Merchant/text mentions one of owner_names -> transfer to an own account (8.6). */
+  function isOwnerName(hay, settings) {
+    var names = DianaUtil.splitList(settings.owner_names).map(function (w) { return w.toUpperCase(); });
+    return names.some(function (n) { return n && new RegExp('(^|[^A-Z])' + escapeRe(n) + '([^A-Z]|$)').test(hay); });
+  }
+
+  function findMerchantRule(norm, rules) {
+    if (isGenericMerchant(norm)) return null;
+    for (var i = 0; i < (rules || []).length; i++) if (rules[i].merchant_norm === norm) return rules[i];
+    return null;
+  }
+
+  /**
+   * Layers (8.7), first match wins:
+   *   system types -> 1 MerchantRules 0.95 -> (2 context 0.85, applied by core/context.js)
+   *   -> 3 KeywordRules 0.75 -> 4 special (transfer to a person: review) -> 5 salary -> 6 Other 0.2.
+   * Food & Drinks above hangout_threshold is suggested as Entertainment with low confidence.
+   * ctx: { settings, keywordRules, merchantRules, expenseCategoryIds, incomeCategoryIds }
+   * Returns { category_id, category_source, confidence, type? } (type set when the category implies one).
+   */
   function categorize(tx, ctx) {
     ctx = ctx || {};
     var settings = ctx.settings || {};
@@ -59,6 +87,12 @@ var DianaCategorize = (function () {
       case 'cashback': return r('cashback', 'default', 0.9);
     }
 
+    var mr = findMerchantRule(tx.merchant_norm, ctx.merchantRules);
+    if (mr) {
+      var allowed = tx.direction === 'in' ? ctx.incomeCategoryIds : ctx.expenseCategoryIds;
+      if (!allowed || allowed.indexOf(mr.category_id) >= 0) return r(mr.category_id, 'merchant_rule', 0.95);
+    }
+
     if (tx.direction === 'in' && tx.type !== 'refund') {
       if (isSalary(hay, tx.amount || 0, settings)) return r('gaji', 'keyword', 0.9);
       var ki = matchKeyword(hay, ctx.keywordRules, ctx.incomeCategoryIds);
@@ -67,18 +101,238 @@ var DianaCategorize = (function () {
     }
 
     var k = matchKeyword(hay, ctx.keywordRules, ctx.expenseCategoryIds);
-    if (k) return r(k.category_id, 'keyword', 0.75);
+    if (k) {
+      var hangout = DianaUtil.toInt(settings.hangout_threshold, 300000);
+      if (k.category_id === 'makan' && hangout && (tx.amount || 0) >= hangout) return r('hiburan', 'keyword', 0.5);
+      return r(k.category_id, 'keyword', 0.75);
+    }
+    if (tx.direction === 'out' && isTransferToPerson(tx.text)) {
+      if (isOwnerName(hay, settings)) { var own = r('transfer_internal', 'keyword', 0.75); own.type = 'transfer_internal'; return own; }
+      return r('transfer_orang', 'default', 0.5);
+    }
     return r('lain', 'default', 0.2);
   }
 
-  return { categorize: categorize, matchKeyword: matchKeyword, keywordMatches: keywordMatches };
+  return {
+    categorize: categorize, matchKeyword: matchKeyword, keywordMatches: keywordMatches,
+    isGenericMerchant: isGenericMerchant, isTransferToPerson: isTransferToPerson
+  };
+})();
+
+// ===== core/match.js =====
+/**
+ * Diana — matching one notification/transaction against recent ones. PURE.
+ *   dedupe (8.4), pending (8.5), internal-transfer pairing (8.6), top-up fee notices, context apps (8.3).
+ * Inputs are plain rows (Transactions / RawNotifications with parse_result_json as an object).
+ */
+var DianaMatch = (function () {
+  var U = function () { return DianaUtil; };
+  var lower = function (s) { return String(s || '').toLowerCase(); };
+  var gapMs = function (a, b) { return Math.abs(U().ms(a) - U().ms(b)); };
+
+  function normBody(raw) {
+    return lower([raw.title, raw.subtitle, raw.body].join(' ')).replace(/\s+/g, ' ').trim();
+  }
+
+  /**
+   * 8.4 — cand: { source_app, account_id, direction, amount, received_at, body_norm }
+   * raws: recent raws (not itself). Returns { action: 'merge'|'possible_duplicate', tx_id } or null.
+   *  - different app of the same account, tx has no notice from cand's app yet -> merge
+   *  - same app, identical normalized text -> merge
+   *  - same app, different text -> possible_duplicate (new tx, linked to the old one)
+   */
+  function dedupe(cand, raws, windowMs) {
+    if (!cand || !cand.account_id || !cand.amount) return null;
+    var app = lower(cand.source_app);
+    var appsByTx = {};
+    raws.forEach(function (r) {
+      if (r.transaction_id) (appsByTx[r.transaction_id] = appsByTx[r.transaction_id] || {})[lower(r.source_app)] = true;
+    });
+    var merge = null, mergeGap = Infinity, maybe = null, maybeGap = Infinity;
+    raws.forEach(function (r) {
+      var p = r.parse_result_json;
+      if (!r.transaction_id || !p || typeof p !== 'object') return;
+      if (r.parse_status !== 'parsed' && r.parse_status !== 'duplicate') return;
+      if (p.account_id !== cand.account_id || p.direction !== cand.direction || p.amount !== cand.amount) return;
+      var gap = gapMs(r.received_at, cand.received_at);
+      if (gap > windowMs) return;
+      var sameApp = lower(r.source_app) === app;
+      if (!sameApp && !appsByTx[r.transaction_id][app]) {
+        if (gap < mergeGap) { merge = r.transaction_id; mergeGap = gap; }
+      } else if (sameApp && normBody(r) === cand.body_norm) {
+        if (gap < mergeGap) { merge = r.transaction_id; mergeGap = gap; }
+      } else if (sameApp && gap < maybeGap) {
+        maybe = r.transaction_id; maybeGap = gap;
+      }
+    });
+    if (merge) return { action: 'merge', tx_id: merge };
+    if (maybe) return { action: 'possible_duplicate', tx_id: maybe };
+    return null;
+  }
+
+  function sameMerchant(a, b) {
+    var x = U().normalizeMerchant(a), y = U().normalizeMerchant(b);
+    return !x || !y || x === y;
+  }
+
+  /** 8.5 — a pending tx this success/failed notice settles (same account, direction, amount, merchant). */
+  function pendingFor(cand, txs, timeoutMs) {
+    var best = null, bestGap = Infinity;
+    txs.forEach(function (t) {
+      if (t.status !== 'pending' || t.account_id !== cand.account_id || t.direction !== cand.direction || t.amount !== cand.amount) return;
+      if (!sameMerchant(t.merchant_raw, cand.merchant_raw)) return;
+      var gap = U().ms(cand.received_at) - U().ms(t.occurred_at);
+      if (gap < -60000 || gap > timeoutMs) return;
+      if (Math.abs(gap) < bestGap) { best = t; bestGap = Math.abs(gap); }
+    });
+    return best;
+  }
+
+  /** 8.5 — a "failed" notice cancels the matching pending (preferred) or confirmed tx within 24 h. */
+  function failedTarget(cand, txs, timeoutMs) {
+    var p = pendingFor(cand, txs, timeoutMs);
+    if (p) return p;
+    var best = null, bestGap = Infinity;
+    txs.forEach(function (t) {
+      if (t.status === 'void' || t.status === 'pending') return;
+      if (t.account_id !== cand.account_id || t.direction !== cand.direction || t.amount !== cand.amount) return;
+      if (!sameMerchant(t.merchant_raw, cand.merchant_raw)) return;
+      var gap = gapMs(t.occurred_at, cand.received_at);
+      if (gap <= 2 * 86400000 && gap < bestGap) { best = t; bestGap = gap; }
+    });
+    return best;
+  }
+
+  /** Pending txs older than the timeout (-> needs_review "did it go through?"). */
+  function expiredPending(txs, nowIso, timeoutMs) {
+    return txs.filter(function (t) { return t.status === 'pending' && U().ms(nowIso) - U().ms(t.occurred_at) > timeoutMs; });
+  }
+
+  var MAX_TRANSFER_FEE = 6500;
+  var PAIRABLE = ['expense', 'income', 'transfer_internal'];
+
+  /**
+   * 8.6 — out from account A and in to account B (A != B), within windowMs, same amount or
+   * in = out - fee (fee <= Rp6,500). Returns { tx, fee } (fee = out - in) or null.
+   */
+  function transferPair(tx, txs, windowMs) {
+    if (!tx || tx.linked_id || tx.status === 'void' || tx.status === 'pending' || PAIRABLE.indexOf(tx.type) < 0) return null;
+    if (!tx.account_id || tx.account_id === 'unknown') return null;
+    var best = null, bestKey = Infinity;
+    txs.forEach(function (o) {
+      if (o.id === tx.id || o.linked_id || o.status === 'void' || o.status === 'pending' || PAIRABLE.indexOf(o.type) < 0) return;
+      if (!o.account_id || o.account_id === 'unknown' || o.account_id === tx.account_id || o.direction === tx.direction) return;
+      var out = tx.direction === 'out' ? tx : o, inn = tx.direction === 'out' ? o : tx;
+      var fee = out.amount - inn.amount;
+      if (fee < 0 || fee > MAX_TRANSFER_FEE) return;
+      var gap = gapMs(o.occurred_at, tx.occurred_at);
+      if (gap > windowMs) return;
+      var key = fee * 1e9 + gap; // exact amount first, then closest in time
+      if (key < bestKey) { best = { tx: o, fee: fee }; bestKey = key; }
+    });
+    return best;
+  }
+
+  /**
+   * Top-up fee notice (e.g. OVO "biaya top up dari Bank BCA"): the bank `out` it belongs to.
+   * fee: { occurred_at }, family: 'BCA'. accounts: to map family -> asset accounts.
+   */
+  function topupSource(fee, family, txs, accounts, windowMs) {
+    var ids = accounts.filter(function (a) { return String(a.family).toUpperCase() === String(family).toUpperCase() && !a.is_liability; })
+      .map(function (a) { return a.id; });
+    var best = null, bestGap = Infinity;
+    txs.forEach(function (t) {
+      if (ids.indexOf(t.account_id) < 0 || t.direction !== 'out' || t.linked_id || t.status === 'void') return;
+      if (t.type !== 'expense' && t.type !== 'transfer_internal') return;
+      var gap = gapMs(t.occurred_at, fee.occurred_at);
+      if (gap <= windowMs && gap < bestGap) { best = t; bestGap = gap; }
+    });
+    return best;
+  }
+
+  /** Reverse of topupSource: a new bank `out` finds an unlinked fee notice naming its family. feeRows: [{tx, topup_from}] */
+  function topupFeeFor(bankTx, family, feeRows, windowMs) {
+    if (bankTx.direction !== 'out' || bankTx.linked_id || (bankTx.type !== 'expense' && bankTx.type !== 'transfer_internal')) return null;
+    var best = null, bestGap = Infinity;
+    feeRows.forEach(function (f) {
+      if (f.tx.linked_id || f.tx.status === 'void' || String(f.topup_from).toUpperCase() !== String(family).toUpperCase()) return;
+      var gap = gapMs(f.tx.occurred_at, bankTx.occurred_at);
+      if (gap <= windowMs && gap < bestGap) { best = f.tx; bestGap = gap; }
+    });
+    return best;
+  }
+
+  // ---- context apps (8.3): Gojek, Grab, Tokopedia, Shopee
+  var SERVICES = [
+    [/\bgo-?food\b/i, 'GoFood', 'makan'], [/\bgrab-?food\b/i, 'GrabFood', 'makan'],
+    [/\bgo-?ride\b/i, 'GoRide', 'transport'], [/\bgo-?car\b/i, 'GoCar', 'transport'],
+    [/\bgrab-?bike\b/i, 'GrabBike', 'transport'], [/\bgrab-?car\b/i, 'GrabCar', 'transport'],
+    [/\bgo-?mart\b/i, 'GoMart', 'belanja_pribadi'], [/\bgrab-?mart\b/i, 'GrabMart', 'belanja_pribadi'],
+    [/\bgo-?send\b/i, 'GoSend', 'transport'], [/\bgrab-?express\b/i, 'GrabExpress', 'transport']
+  ];
+
+  /**
+   * What a context notice says: { service, merchant, category_id|null }.
+   * Merchant = text after the service name up to the amount / "dibayar" (e.g. "GoFood Warung Bu Sri Rp45.000").
+   */
+  function contextInfo(sourceApp, text) {
+    var t = String(text || '');
+    for (var i = 0; i < SERVICES.length; i++) {
+      var m = SERVICES[i][0].exec(t);
+      if (!m) continue;
+      var after = t.slice(m.index + m[0].length).replace(/^[\s:\-–]+/, '');
+      var merchant = (after.split(/\s*(?:\bRp|\bIDR\b|\bdibayar\b|\bsebesar\b|[.,;!\n])/i)[0] || '').trim();
+      return { service: SERVICES[i][1], merchant: merchant.slice(0, 80), category_id: SERVICES[i][2] };
+    }
+    return { service: String(sourceApp || ''), merchant: '', category_id: null };
+  }
+
+  /** Account tx (any account, out, same amount) a context notice belongs to, within windowMs. */
+  function contextTarget(cand, txs, windowMs) {
+    var best = null, bestGap = Infinity;
+    txs.forEach(function (t) {
+      if (t.direction !== 'out' || t.amount !== cand.amount || t.status === 'void' || t.category_source === 'context') return;
+      if (t.source !== 'notification' || t.type === 'transfer_internal') return;
+      var gap = gapMs(t.occurred_at, cand.received_at);
+      if (gap <= windowMs && gap < bestGap) { best = t; bestGap = gap; }
+    });
+    return best;
+  }
+
+  /** Waiting context raw (context_only, no tx yet) for a new account tx. */
+  function waitingContextFor(tx, raws, windowMs) {
+    if (tx.direction !== 'out' || tx.type === 'transfer_internal' || tx.source !== 'notification') return null;
+    var best = null, bestGap = Infinity;
+    raws.forEach(function (r) {
+      var p = r.parse_result_json;
+      if (r.parse_status !== 'context_only' || r.transaction_id || !p || p.amount !== tx.amount) return;
+      var gap = gapMs(r.received_at, tx.occurred_at);
+      if (gap <= windowMs && gap < bestGap) { best = r; bestGap = gap; }
+    });
+    return best;
+  }
+
+  /** Context raws still waiting after waitMs -> become a tx with account "unknown". */
+  function expiredContexts(raws, nowIso, waitMs) {
+    return raws.filter(function (r) {
+      return r.parse_status === 'context_only' && !r.transaction_id && r.parse_result_json &&
+        r.parse_result_json.amount && U().ms(nowIso) - U().ms(r.received_at) > waitMs;
+    });
+  }
+
+  return {
+    normBody: normBody, dedupe: dedupe, pendingFor: pendingFor, failedTarget: failedTarget, expiredPending: expiredPending,
+    transferPair: transferPair, topupSource: topupSource, topupFeeFor: topupFeeFor,
+    contextInfo: contextInfo, contextTarget: contextTarget, waitingContextFor: waitingContextFor, expiredContexts: expiredContexts,
+    MAX_TRANSFER_FEE: MAX_TRANSFER_FEE
+  };
 })();
 
 // ===== core/parse.js =====
 /**
  * Diana — parser notifikasi (Bagian 8.1 langkah 3 & 8.2).
- * PURE. Fase 0: hanya parser generik. Template per app (ParserTemplates) masuk di Fase 1
- * dan diisi dari teks notifikasi ASLI di Raw Inbox, bukan dikarang.
+ * PURE. Per-app templates (ctx.templates, see core/templates.js) run first; the generic parser is the
+ * fallback. Templates are written from REAL notification texts in the Raw Inbox, never invented.
  *
  * parse(input, ctx)
  *   input: { source_app, title, subtitle, body }
@@ -281,6 +535,24 @@ var DianaParse = (function () {
     var amt = parseAmount(full);
     var hasCurrency = CURRENCY_RE.test(full);
 
+    // 8.2 step 1: per-app templates first (only for account apps)
+    if (app.role === 'account' && ctx.templates && ctx.templates.length) {
+      var tm = DianaTemplates.match(ctx.templates, input.source_app, full);
+      if (tm) {
+        var tf = tm.fields;
+        var tst = detectStatus(full);
+        var tAccount = tm.template.account_id || app.account_id;
+        var tType = tm.template.type_hint || (tf.direction === 'in' ? 'income' : 'expense');
+        return assign(base, {
+          kind: 'transaction', amount: tf.amount, direction: tf.direction, direction_conflict: false,
+          status: tst.status, merchant_raw: tf.merchant_raw, bank_category: tf.bank_category,
+          topup_from: tf.topup_from || null, type_hint: tType, counterpart_hint: null, account_id: tAccount,
+          balance_after: tf.balance_after !== null ? tf.balance_after : amt.balance_after,
+          confidence: 1, template_id: tm.template.id, parser_version: 'tpl:' + tm.template.id
+        });
+      }
+    }
+
     if (amt.amount === null) {
       if (app.role === 'account' && hasCurrency) return assign(base, { kind: 'failed', reason: 'no_amount', account_id: app.account_id, balance_after: amt.balance_after });
       return assign(base, { kind: 'ignored', reason: 'no_amount' });
@@ -387,6 +659,39 @@ var DianaPeriod = (function () {
   }
 
   return { fallbackFor: fallbackFor, progress: progress, previous: previous, MONTHS: MONTHS };
+})();
+
+// ===== core/review.js =====
+/**
+ * Diana — Review inbox (PRD 14.5). PURE.
+ * Which card a transaction gets:
+ *   duplicate        possible_duplicate              -> "2 transactions" / "Duplicate"
+ *   pending_timeout  needs_review, only pending notices -> "Went through" / "Didn't go through"
+ *   pay_with         account unknown (context app)    -> "Paid with what?"
+ *   transfer_person  Transfers to People               -> "Expense" / "Loan" / "Split bill"
+ *   category         anything else                    -> category chips (+ "Top-up to my account" for bank outs)
+ */
+var DianaReview = (function () {
+  function needsReview(t) { return t.status === 'needs_review' || t.status === 'possible_duplicate'; }
+
+  /** rawsById: { raw_id: raw } with parse_result_json objects */
+  function kind(t, rawsById) {
+    if (t.status === 'possible_duplicate') return 'duplicate';
+    if (!t.account_id || t.account_id === 'unknown') return 'pay_with';
+    var raws = String(t.raw_ids || '').split(',').map(function (id) { return rawsById[id.trim()]; }).filter(Boolean);
+    if (raws.length && raws.every(function (r) { return r.parse_result_json && r.parse_result_json.status === 'pending'; })) return 'pending_timeout';
+    if (t.category_id === 'transfer_orang') return 'transfer_person';
+    return 'category';
+  }
+
+  /** Categories sorted by use (most used first), for the chip row. usage: { category_id: n } */
+  function chipOrder(categories, usage, kindFilter) {
+    return categories.filter(function (c) { return c.kind === kindFilter; })
+      .slice().sort(function (a, b) { return (usage[b.id] || 0) - (usage[a.id] || 0) || (a.order || 0) - (b.order || 0); })
+      .map(function (c) { return c.id; });
+  }
+
+  return { needsReview: needsReview, kind: kind, chipOrder: chipOrder };
 })();
 
 // ===== core/schema.js =====
@@ -613,6 +918,117 @@ var DianaTelegram = (function () {
   return { parseMessage: parseMessage };
 })();
 
+// ===== core/templates.js =====
+/**
+ * Diana — per-app parser templates (PRD 6.7, 8.2 step 1). PURE.
+ *
+ * A template: { id, source_app (comma list), name, match_regex, field_map_json, direction, type_hint,
+ *               account_id, priority, active, sample_text }
+ * field_map_json maps a field to a capture group number: { amount: 1, merchant: 2, bank_category: 2,
+ * topup_from: 2, balance: 3 }. The regex runs case-insensitively on "title \n subtitle \n body".
+ *
+ * BUILTINS are written from REAL notification texts seen in the Raw Inbox (21 Dec 2026), never invented.
+ * A row in the ParserTemplates tab with the same id overrides a builtin (e.g. active=false switches it off).
+ */
+var DianaTemplates = (function () {
+  var BUILTINS = [
+    {
+      // myBCA "Financial Diary": "You spent IDR 50,000.00 at Payment." / "You spent IDR 50.00 at Account Transfer."
+      id: 'tpl_mybca_spent', source_app: 'myBCA', name: 'myBCA Financial Diary (spent)',
+      match_regex: 'You spent IDR\\s?([0-9][0-9.,]*) at (.+?)\\.?\\s*$',
+      field_map_json: { amount: 1, bank_category: 2 }, direction: 'out', type_hint: 'expense', account_id: '',
+      priority: 10, active: true, sample_text: 'You spent IDR 50,000.00 at Payment.'
+    },
+    {
+      // mBCA "Financial Diary: Pengeluaran sebesar IDR 50,000.00 di kategori Pembayaran."
+      id: 'tpl_mbca_pengeluaran', source_app: 'mBCA,BCA mobile', name: 'mBCA Financial Diary (pengeluaran)',
+      match_regex: 'Pengeluaran sebesar IDR\\s?([0-9][0-9.,]*) di kategori (.+?)\\.?\\s*$',
+      field_map_json: { amount: 1, bank_category: 2 }, direction: 'out', type_hint: 'expense', account_id: 'bca',
+      priority: 10, active: true, sample_text: 'Financial Diary: Pengeluaran sebesar IDR 50,000.00 di kategori Pembayaran.'
+    },
+    {
+      // OVO: "Rp1.000 telah dipotong dari OVO Cash untuk biaya top up dari Bank BCA"
+      id: 'tpl_ovo_topup_fee', source_app: 'OVO', name: 'OVO top-up fee',
+      match_regex: 'Rp\\s?([0-9][0-9.,]*) telah dipotong dari OVO Cash untuk biaya top up dari Bank (\\w+)',
+      field_map_json: { amount: 1, topup_from: 2 }, direction: 'out', type_hint: 'fee', account_id: 'ovo',
+      priority: 10, active: true, sample_text: 'Rp1.000 telah dipotong dari OVO Cash untuk biaya top up dari Bank BCA'
+    }
+  ];
+
+  /**
+   * Amount as written in a template group: "50,000.00" (English), "50.00" (= Rp50, BCA writes decimals
+   * with "."), "25.000" / "1.250.000" (Indonesian thousands), "25.000,00". Two digits after the last
+   * separator = cents (dropped); otherwise separators are thousands.
+   */
+  function amountOf(s) {
+    var t = String(s || '').replace(/\s/g, '').replace(/[.,]$/, '');
+    if (!/^[0-9][0-9.,]*$/.test(t)) return null;
+    t = t.replace(/[.,][0-9]{2}$/, '');
+    var n = parseInt(t.replace(/[.,]/g, ''), 10);
+    return isFinite(n) && n > 0 ? n : null;
+  }
+
+  function appsOf(t) {
+    return DianaUtil.splitList(t.source_app).map(function (a) { return a.toLowerCase(); });
+  }
+
+  /** Sheet rows override builtins with the same id. Active only, sorted by priority (high first). */
+  function effective(sheetRows) {
+    var byId = {};
+    BUILTINS.forEach(function (b) { byId[b.id] = b; });
+    (sheetRows || []).forEach(function (r) { if (r && r.id) byId[r.id] = r; });
+    return Object.keys(byId).map(function (k) { return byId[k]; })
+      .filter(function (t) { return t.active !== false && String(t.active) !== 'false' && t.match_regex; })
+      .sort(function (a, b) { return (Number(b.priority) || 0) - (Number(a.priority) || 0); });
+  }
+
+  function fieldMap(t) {
+    var m = t.field_map_json;
+    if (typeof m === 'string') { try { m = JSON.parse(m); } catch (e) { m = null; } }
+    return m && typeof m === 'object' ? m : {};
+  }
+
+  /** Throws on an invalid regex (for template.upsert validation). */
+  function compile(t) { return new RegExp(t.match_regex, 'im'); }
+
+  /**
+   * Apply one template to a text. Returns null when it doesn't match or yields no amount.
+   * Result fields: amount, direction, merchant_raw, bank_category, topup_from, balance_after.
+   */
+  function apply(t, text) {
+    var re;
+    try { re = compile(t); } catch (e) { return null; }
+    var m = re.exec(text);
+    if (!m) return null;
+    var map = fieldMap(t);
+    var g = function (k) { var i = Number(map[k]); return i && m[i] !== undefined ? String(m[i]).trim() : ''; };
+    var amount = amountOf(g('amount'));
+    if (!amount) return null;
+    return {
+      amount: amount,
+      direction: t.direction === 'in' ? 'in' : 'out',
+      merchant_raw: g('merchant').slice(0, 80),
+      bank_category: g('bank_category'),
+      topup_from: g('topup_from').toUpperCase(),
+      balance_after: g('balance') ? amountOf(g('balance')) : null
+    };
+  }
+
+  /** First matching template for this app. Returns { template, fields } or null. */
+  function match(templates, sourceApp, text) {
+    var app = String(sourceApp || '').toLowerCase().trim();
+    for (var i = 0; i < templates.length; i++) {
+      var t = templates[i];
+      if (appsOf(t).indexOf(app) < 0) continue;
+      var f = apply(t, text);
+      if (f) return { template: t, fields: f };
+    }
+    return null;
+  }
+
+  return { BUILTINS: BUILTINS, effective: effective, apply: apply, match: match, amountOf: amountOf, compile: compile, fieldMap: fieldMap };
+})();
+
 // ===== core/tx.js =====
 /**
  * Diana — pembentukan transaksi, ringkasan periode, saldo seharusnya.
@@ -657,7 +1073,7 @@ var DianaTx = (function () {
       source: f.source,
       raw_ids: f.raw_ids || '',
       linked_id: f.linked_id || '',
-      split_parent_id: '',
+      split_parent_id: f.split_parent_id || '',
       installment_plan_id: '',
       is_large_oneoff: large,
       exclude_from_avg: large,
@@ -923,168 +1339,18 @@ var DianaUtil = (function () {
 
 // ===== api.gs =====
 /**
- * Diana — implementasi action Fase 0.
- * Logika bisnis ada di core/*.js (pure); file ini hanya merangkai core + Repo.
+ * Diana — read actions, manual input, raw inbox, parser lab, accounts & settings.
+ * Capture is in capture.gs, transaction edits in txedit.gs. Business logic lives in core/*.js (pure).
  */
 var Api = (function () {
-  var DUP_HASH_WINDOW_MS = 10 * 60 * 1000;
-  var CROSS_APP_WINDOW_MS = 3 * 60 * 1000;
-  var MAX_TEXT = 2000;
-
-  function text(v) { return String(v === null || v === undefined ? '' : v).slice(0, MAX_TEXT); }
-
-  function activeAccounts() { return Repo.all('Accounts').filter(function (a) { return a.active !== false; }); }
-
-  function categoriesById() {
-    var map = {};
-    Repo.all('Categories').forEach(function (c) { map[c.id] = c; });
-    return map;
-  }
-
-  function catCtx(settings) {
-    var cats = Repo.all('Categories').filter(function (c) { return c.active !== false; });
-    return {
-      settings: settings,
-      keywordRules: Repo.all('KeywordRules'),
-      expenseCategoryIds: cats.filter(function (c) { return c.kind === 'expense'; }).map(function (c) { return c.id; }),
-      incomeCategoryIds: cats.filter(function (c) { return c.kind === 'income'; }).map(function (c) { return c.id; })
-    };
-  }
+  // call-time wrappers: Apps Script loads files in any order, so no module-level references to other files
+  function text(v) { return Svc.text(v); }
+  function categoriesById() { return Svc.categoriesById(); }
+  function catCtx(s) { return Svc.catCtx(s); }
+  function slimTx(t) { return Svc.slimTx(t); }
 
   function ping() {
     return { data: { version: DIANA_VERSION, parser: DianaParse.VERSION, setup: !!PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID') } };
-  }
-
-  // ---------------------------------------------------------------- capture (Bagian 8, Fase 0)
-  function newRaw(d) {
-    var input = {
-      source_app: text(d.source_app).trim(),
-      title: text(d.title), subtitle: text(d.subtitle), body: text(d.body)
-    };
-    if (!input.source_app) throw Repo.userError('source_app_required');
-    return {
-      id: Repo.newId('raw'), received_at: DianaUtil.normalizeIso(d.received_at) || DianaUtil.nowIso(),
-      source_app: input.source_app, title: input.title, subtitle: input.subtitle, body: input.body,
-      body_hash: Repo.sha256Hex(input.source_app + '\n' + input.title + '\n' + input.body),
-      parse_status: '', parse_result_json: '', transaction_id: '', parser_version: DianaParse.VERSION
-    };
-  }
-
-  /** Runs under the script lock: first any queued raws, then this one. */
-  function capture(d) {
-    var raw = newRaw(d);
-    processQueued();
-    var notify = processRaw(raw);
-    Repo.insert('RawNotifications', raw);
-    return { data: { raw_id: raw.id, parse_status: raw.parse_status, transaction_id: raw.transaction_id || null }, notify: notify };
-  }
-
-  /** Lock busy: never lose a notification. Store it as 'queued'; the next capture processes it. */
-  function captureQueued(d) {
-    var raw = newRaw(d);
-    raw.parse_status = 'queued';
-    Repo.insert('RawNotifications', raw);
-    return { data: { raw_id: raw.id, parse_status: 'queued', transaction_id: null }, notify: null };
-  }
-
-  function processQueued() {
-    Repo.tail('RawNotifications', 300).filter(function (r) { return r.parse_status === 'queued'; }).forEach(function (r) {
-      var raw = {
-        id: r.id, received_at: DianaUtil.normalizeIso(r.received_at) || DianaUtil.nowIso(), source_app: r.source_app,
-        title: r.title, subtitle: r.subtitle, body: r.body, body_hash: r.body_hash,
-        parse_status: '', parse_result_json: '', transaction_id: '', parser_version: DianaParse.VERSION
-      };
-      processRaw(raw);
-      Repo.update('RawNotifications', r.id, {
-        parse_status: raw.parse_status, parse_result_json: raw.parse_result_json,
-        transaction_id: raw.transaction_id, parser_version: raw.parser_version
-      });
-    });
-  }
-
-  /** Parse a raw, create/link the transaction, fill raw.parse_status etc. Returns the notify text or null. */
-  function processRaw(raw) {
-    var settings = Repo.settings();
-    var now = DianaUtil.nowIso();
-    var input = { source_app: raw.source_app, title: raw.title, subtitle: raw.subtitle, body: raw.body };
-    var receivedAt = raw.received_at;
-    var recent = Repo.tail('RawNotifications', 300).filter(function (r) { return r.id !== raw.id && r.parse_status !== 'queued'; });
-
-    // 8.1.1 kiriman ganda dari Shortcut
-    var recvMs = DianaUtil.ms(receivedAt);
-    var dup = recent.some(function (r) {
-      return r.body_hash === raw.body_hash && r.parse_status !== 'duplicate' && Math.abs(DianaUtil.ms(r.received_at) - recvMs) <= DUP_HASH_WINDOW_MS;
-    });
-    if (dup) {
-      raw.parse_status = 'duplicate';
-      return null;
-    }
-
-    var result = DianaParse.parse(input, { accounts: activeAccounts(), settings: settings });
-    raw.parse_result_json = result;
-    var notify = null;
-    var tx = null;
-    var matchId = null;
-
-    if (result.kind === 'ignored') {
-      raw.parse_status = 'ignored';
-    } else if (result.kind === 'failed') {
-      raw.parse_status = 'failed';
-      notify = result.reason === 'unknown_app'
-        ? '⚠️ App "' + input.source_app + '" is not linked to any Diana account. Check the Raw Inbox.'
-        : '⚠️ Couldn\'t read a notification from ' + input.source_app + '. Check the Raw Inbox.';
-    } else if (result.kind === 'context') {
-      // Fase 1: dicocokkan ke transaksi akun (8.3). Raw tetap tersimpan untuk parse ulang.
-      raw.parse_status = 'context_only';
-    } else if (result.status === 'failed') {
-      // Transaksi gagal: tidak dicatat. Fase 1: membatalkan transaksi pending yang cocok (8.5).
-      raw.parse_status = 'parsed';
-    } else if ((matchId = DianaTx.findCrossAppMatch({
-      source_app: input.source_app, account_id: result.account_id, direction: result.direction,
-      amount: result.amount, received_at: receivedAt
-    }, recent, CROSS_APP_WINDOW_MS))) {
-      // Same event already recorded from another app of this account (e.g. myBCA + mBCA): link, don't double.
-      var existing = Repo.findBy('Transactions', 'id', matchId);
-      if (existing) {
-        var ids = DianaUtil.splitList(existing.raw_ids).concat([raw.id]).join(',');
-        var after = Repo.update('Transactions', matchId, { raw_ids: ids, updated_at: now });
-        Repo.audit('system', 'transaction', matchId, 'link_raw', existing, after);
-      }
-      raw.parse_status = 'duplicate';
-      raw.transaction_id = matchId;
-      result.duplicate_of = matchId;
-    } else {
-      tx = buildFromParse(result, input, raw.id, receivedAt, now, settings);
-      Repo.insert('Transactions', tx);
-      Repo.audit('system', 'transaction', tx.id, 'create', null, tx);
-      raw.parse_status = 'parsed';
-      raw.transaction_id = tx.id;
-      if (String(settings.notify_confirm) === 'true') {
-        var cat = categoriesById()[tx.category_id];
-        notify = '✓ ' + DianaUtil.formatRp(tx.amount) + (tx.merchant_raw ? ' · ' + tx.merchant_raw : '') + ' · ' + (cat ? cat.name : tx.category_id);
-      }
-    }
-    return notify;
-  }
-
-  function buildFromParse(result, input, rawId, occurredAt, now, settings) {
-    var merchantNorm = DianaUtil.normalizeMerchant(result.merchant_raw);
-    var fullText = [input.title, input.subtitle, input.body].join(' ');
-    var cat = DianaCategorize.categorize({
-      type: result.type_hint, direction: result.direction, amount: result.amount,
-      merchant_norm: merchantNorm, text: fullText
-    }, catCtx(settings));
-    var status;
-    if (result.status === 'pending') status = 'pending';
-    else if (result.direction_conflict) status = 'needs_review';
-    else status = cat.confidence >= 0.7 ? 'confirmed' : 'needs_review';
-    return DianaTx.build({
-      id: Repo.newId('tx'), now: now, occurred_at: occurredAt,
-      account_id: result.account_id, direction: result.direction, type: result.type_hint,
-      amount: result.amount, merchant_raw: result.merchant_raw,
-      category_id: cat.category_id, category_source: cat.category_source, confidence: cat.confidence,
-      status: status, source: 'notification', raw_ids: rawId
-    }, settings);
   }
 
   // ---------------------------------------------------------------- bootstrap
@@ -1153,15 +1419,6 @@ var Api = (function () {
     return Object.keys(counts).map(function (k) { return counts[k]; })
       .filter(function (c) { return c.n >= 2; })
       .sort(function (a, b) { return b.n - a.n; }).slice(0, 5);
-  }
-
-  function slimTx(t) {
-    return {
-      id: t.id, occurred_at: t.occurred_at, period_id: t.period_id, account_id: t.account_id,
-      direction: t.direction, type: t.type, amount: t.amount, merchant_raw: t.merchant_raw,
-      category_id: t.category_id, status: t.status, source: t.source, note: t.note, raw_ids: t.raw_ids,
-      is_large_oneoff: t.is_large_oneoff
-    };
   }
 
   // ---------------------------------------------------------------- transaksi
@@ -1237,13 +1494,7 @@ var Api = (function () {
     return {
       data: {
         total: items.length, counts: statusCounts,
-        items: items.slice(offset, offset + limit).map(function (r) {
-          return {
-            id: r.id, received_at: r.received_at, source_app: r.source_app, title: r.title, subtitle: r.subtitle,
-            body: r.body, parse_status: r.parse_status, parse_result: r.parse_result_json,
-            transaction_id: r.transaction_id, parser_version: r.parser_version
-          };
-        })
+        items: items.slice(offset, offset + limit).map(function (r) { return Svc.slimRaw(r); })
       }
     };
   }
@@ -1251,14 +1502,10 @@ var Api = (function () {
   function parserTest(d) {
     var settings = Repo.settings();
     var input = { source_app: text(d.source_app), title: text(d.title), subtitle: text(d.subtitle), body: text(d.body) };
-    var result = DianaParse.parse(input, { accounts: activeAccounts(), settings: settings });
+    var result = DianaParse.parse(input, Svc.parseCtx(settings));
     var category = null;
     if (result.kind === 'transaction') {
-      category = DianaCategorize.categorize({
-        type: result.type_hint, direction: result.direction, amount: result.amount,
-        merchant_norm: DianaUtil.normalizeMerchant(result.merchant_raw),
-        text: [input.title, input.subtitle, input.body].join(' ')
-      }, catCtx(settings));
+      category = Svc.categorizeParse(result, input, settings);
     }
     return { data: { result: result, category: category } };
   }
@@ -1319,10 +1566,309 @@ var Api = (function () {
   function pick(o, keys) { var r = {}; keys.forEach(function (k) { r[k] = o[k]; }); return r; }
 
   return {
-    ping: ping, capture: capture, captureQueued: captureQueued, processQueued: processQueued, bootstrap: bootstrap, txList: txList, txCreate: txCreate,
+    ping: ping, capture: function (d) { return Capture.capture(d); }, captureQueued: function (d) { return Capture.captureQueued(d); }, bootstrap: bootstrap, txList: txList, txCreate: txCreate,
     rawList: rawList, parserTest: parserTest, accountUpsert: accountUpsert, settingsUpdate: settingsUpdate,
     slimTx: slimTx, categoriesById: categoriesById
   };
+})();
+
+// ===== capture.gs =====
+/**
+ * Diana — capture pipeline (PRD 8). Runs under the script lock.
+ *   8.1 hash duplicate -> parse (templates, then generic) -> ignored / failed
+ *   8.3 context apps enrich an account tx (or wait 10 min, then become an "unknown account" tx)
+ *   8.5 pending -> confirmed / void
+ *   8.4 dedupe (merge or possible_duplicate)
+ *   8.6 internal transfer pairing, top-up fee notices
+ * Decisions are pure functions in core/match.js; this file only applies them with Repo.
+ */
+var Capture = (function () {
+  var HASH_WINDOW_MS = 10 * 60 * 1000;
+  var CONTEXT_WAIT_MS = 10 * 60 * 1000;
+  var RECENT = 300;
+
+  function env() {
+    var s = Repo.settings();
+    var n = function (k, d) { return DianaUtil.toInt(s[k], d); };
+    return {
+      settings: s, now: DianaUtil.nowIso(),
+      dedupeMs: n('dedupe_window_sec', 180) * 1000,
+      pairMs: n('transfer_pair_window_sec', 600) * 1000,
+      contextMs: n('context_match_window_sec', 300) * 1000,
+      pendingMs: n('pending_timeout_min', 30) * 60000
+    };
+  }
+
+  function recentRaws(exceptId) {
+    return Repo.tail('RawNotifications', RECENT).filter(function (r) { return r.id !== exceptId && r.parse_status !== 'queued'; });
+  }
+  function recentTxs() { return Repo.tail('Transactions', RECENT); }
+
+  function newRaw(d) {
+    var input = { source_app: Svc.text(d.source_app).trim(), title: Svc.text(d.title), subtitle: Svc.text(d.subtitle), body: Svc.text(d.body) };
+    if (!input.source_app) throw Repo.userError('source_app_required');
+    return {
+      id: Repo.newId('raw'), received_at: DianaUtil.normalizeIso(d.received_at) || DianaUtil.nowIso(),
+      source_app: input.source_app, title: input.title, subtitle: input.subtitle, body: input.body,
+      body_hash: Repo.sha256Hex(input.source_app + '\n' + input.title + '\n' + input.body),
+      parse_status: '', parse_result_json: '', transaction_id: '', parser_version: DianaParse.VERSION
+    };
+  }
+
+  function capture(d) {
+    var raw = newRaw(d);
+    var E = env();
+    processQueued(E);
+    sweep(E);
+    var notify = processRaw(raw, E);
+    Repo.insert('RawNotifications', raw);
+    return { data: { raw_id: raw.id, parse_status: raw.parse_status, transaction_id: raw.transaction_id || null }, notify: notify };
+  }
+
+  /** Lock busy: never lose a notification. Store it as 'queued'; the next capture processes it. */
+  function captureQueued(d) {
+    var raw = newRaw(d);
+    raw.parse_status = 'queued';
+    Repo.insert('RawNotifications', raw);
+    return { data: { raw_id: raw.id, parse_status: 'queued', transaction_id: null }, notify: null };
+  }
+
+  function rowToRaw(r) {
+    return {
+      id: r.id, received_at: DianaUtil.normalizeIso(r.received_at) || DianaUtil.nowIso(), source_app: r.source_app,
+      title: r.title, subtitle: r.subtitle, body: r.body, body_hash: r.body_hash,
+      parse_status: '', parse_result_json: '', transaction_id: '', parser_version: DianaParse.VERSION
+    };
+  }
+
+  function saveProcessed(raw) {
+    Repo.update('RawNotifications', raw.id, {
+      parse_status: raw.parse_status, parse_result_json: raw.parse_result_json,
+      transaction_id: raw.transaction_id, parser_version: raw.parser_version
+    });
+  }
+
+  function processQueued(E) {
+    Repo.tail('RawNotifications', RECENT).filter(function (r) { return r.parse_status === 'queued'; }).forEach(function (r) {
+      var raw = rowToRaw(r);
+      processRaw(raw, E);
+      saveProcessed(raw);
+    });
+  }
+
+  /** Re-run a stored raw that has no transaction (after a template change). Returns the new status. */
+  function reparse(rawRow, E) {
+    if (rawRow.transaction_id) return rawRow.parse_status;
+    var raw = rowToRaw(rawRow);
+    processRaw(raw, E || env(), { skipHash: true });
+    saveProcessed(raw);
+    return raw.parse_status;
+  }
+
+  /** Time-based steps (run on capture and on review.list): pending timeout, contexts that never matched. */
+  function sweep(E) {
+    E = E || env();
+    DianaMatch.expiredPending(recentTxs(), E.now, E.pendingMs).forEach(function (t) {
+      Svc.updateTx(t.id, { status: 'needs_review' }, 'system', 'pending_timeout');
+    });
+    DianaMatch.expiredContexts(recentRaws(null), E.now, CONTEXT_WAIT_MS).forEach(function (r) {
+      var p = r.parse_result_json;
+      if (p.status === 'failed') return;
+      var info = p.context || DianaMatch.contextInfo(r.source_app, '');
+      var cat = contextCategory(info, [r.title, r.subtitle, r.body].join(' '), E);
+      var tx = DianaTx.build({
+        id: Repo.newId('tx'), now: E.now, occurred_at: r.received_at, account_id: 'unknown', direction: 'out',
+        type: 'expense', amount: p.amount, merchant_raw: info.merchant || info.service,
+        category_id: cat.category_id, category_source: cat.category_source, confidence: cat.confidence,
+        status: 'needs_review', source: 'notification', raw_ids: r.id, note: info.service
+      }, E.settings);
+      Svc.insertTx(tx, 'system');
+      Repo.update('RawNotifications', r.id, { transaction_id: tx.id });
+    });
+  }
+
+  /** Parse a raw, create/link the transaction, fill raw.parse_status etc. Returns the notify text or null. */
+  function processRaw(raw, E, opts) {
+    opts = opts || {};
+    var input = { source_app: raw.source_app, title: raw.title, subtitle: raw.subtitle, body: raw.body };
+    var raws = recentRaws(raw.id);
+
+    // 8.1.1 the Shortcut fired twice
+    var recvMs = DianaUtil.ms(raw.received_at);
+    if (!opts.skipHash && raws.some(function (r) {
+      return r.body_hash === raw.body_hash && r.parse_status !== 'duplicate' && Math.abs(DianaUtil.ms(r.received_at) - recvMs) <= HASH_WINDOW_MS;
+    })) {
+      raw.parse_status = 'duplicate';
+      return null;
+    }
+
+    var result = DianaParse.parse(input, Svc.parseCtx(E.settings));
+    raw.parse_result_json = result;
+    raw.parser_version = result.parser_version;
+
+    if (result.kind === 'ignored') { raw.parse_status = 'ignored'; return null; }
+    if (result.kind === 'failed') {
+      raw.parse_status = 'failed';
+      return result.reason === 'unknown_app'
+        ? '⚠️ App "' + input.source_app + '" is not linked to any Diana account. Check the Raw Inbox.'
+        : '⚠️ Couldn\'t read a notification from ' + input.source_app + '. Check the Raw Inbox.';
+    }
+    if (result.kind === 'context') return handleContext(raw, result, input, E);
+
+    var txs = recentTxs();
+    var cand = {
+      source_app: input.source_app, account_id: result.account_id, direction: result.direction, amount: result.amount,
+      merchant_raw: result.merchant_raw, received_at: raw.received_at, body_norm: DianaMatch.normBody(raw)
+    };
+
+    // 8.5 failed: cancel the matching pending/confirmed tx
+    if (result.status === 'failed') {
+      raw.parse_status = 'parsed';
+      var target = DianaMatch.failedTarget(cand, txs, E.pendingMs);
+      if (target) { cancel(target, raw.id, E); raw.transaction_id = target.id; result.cancelled = target.id; }
+      return null;
+    }
+    // 8.5 success settles a pending tx
+    if (result.status === 'success') {
+      var pend = DianaMatch.pendingFor(cand, txs, E.pendingMs);
+      if (pend) {
+        var cat = Svc.categorizeParse(result, input, E.settings);
+        Svc.updateTx(pend.id, {
+          status: Svc.statusFor(cat.confidence), category_id: cat.category_id, category_source: cat.category_source,
+          confidence: cat.confidence, raw_ids: Svc.appendRaw(pend, raw.id)
+        }, 'system', 'confirm_pending');
+        raw.parse_status = 'parsed';
+        raw.transaction_id = pend.id;
+        result.confirmed_pending = pend.id;
+        return null;
+      }
+    }
+
+    // 8.4 dedupe
+    var dd = DianaMatch.dedupe(cand, raws, E.dedupeMs);
+    if (dd && dd.action === 'merge') {
+      var existing = Repo.findBy('Transactions', 'id', dd.tx_id);
+      if (existing) Svc.updateTx(dd.tx_id, { raw_ids: Svc.appendRaw(existing, raw.id) }, 'system', 'link_raw');
+      raw.parse_status = 'duplicate';
+      raw.transaction_id = dd.tx_id;
+      result.duplicate_of = dd.tx_id;
+      return null;
+    }
+
+    var tx = Svc.buildFromParse(result, input, raw.id, raw.received_at, E.now, E.settings);
+    if (dd && dd.action === 'possible_duplicate') { tx.status = 'possible_duplicate'; tx.linked_id = dd.tx_id; }
+    Svc.insertTx(tx, 'system');
+    raw.parse_status = 'parsed';
+    raw.transaction_id = tx.id;
+    if (tx.category_source === 'merchant_rule') bumpRule(tx.merchant_norm, E.now);
+    afterInsert(tx, raw, result, raws, E);
+
+    if (String(E.settings.notify_confirm) === 'true') {
+      var t = Repo.findBy('Transactions', 'id', tx.id) || tx;
+      var c = Svc.categoriesById()[t.category_id];
+      return '✓ ' + DianaUtil.formatRp(t.amount) + (t.merchant_raw ? ' · ' + t.merchant_raw : '') + ' · ' + (c ? c.name : t.category_id);
+    }
+    return null;
+  }
+
+  function bumpRule(norm, now) {
+    var r = Repo.findBy('MerchantRules', 'merchant_norm', norm);
+    if (r) Repo.update('MerchantRules', norm, { hits: (r.hits || 0) + 1, last_used_at: now }, 'merchant_norm');
+  }
+
+  /** 8.5: void (or a reversal when confirmed more than 24 h ago). */
+  function cancel(target, rawId, E) {
+    var age = DianaUtil.ms(E.now) - DianaUtil.ms(target.occurred_at);
+    if (target.status === 'pending' || age <= 86400000) {
+      Svc.updateTx(target.id, { status: 'void', raw_ids: Svc.appendRaw(target, rawId) }, 'system', 'void_failed');
+      return;
+    }
+    Svc.insertTx(DianaTx.build({
+      id: Repo.newId('tx'), now: E.now, occurred_at: E.now, account_id: target.account_id,
+      direction: target.direction === 'out' ? 'in' : 'out', type: target.type === 'expense' ? 'refund' : 'adjustment',
+      amount: target.amount, merchant_raw: target.merchant_raw, category_id: target.type === 'expense' ? target.category_id : 'penyesuaian',
+      category_source: 'default', confidence: 1, status: 'confirmed', source: 'notification', raw_ids: rawId,
+      linked_id: target.id, note: 'Reversal: transaction failed'
+    }, E.settings), 'system');
+  }
+
+  /** After a new account tx: top-up fee notices, transfer pairing, waiting context notices. */
+  function afterInsert(tx, raw, result, raws, E) {
+    var accounts = Svc.activeAccounts();
+    var txs = recentTxs();
+    var acc = accounts.filter(function (a) { return a.id === tx.account_id; })[0];
+
+    if (tx.type === 'fee' && result.topup_from) {
+      var src = DianaMatch.topupSource(tx, result.topup_from, txs, accounts, E.pairMs);
+      if (src) { Svc.makeTopup(src, tx.account_id, { feeTx: tx, rawId: raw.id }); return; }
+    } else if (acc && acc.type === 'bank' && tx.direction === 'out') {
+      var feeRows = [];
+      raws.forEach(function (r) {
+        var p = r.parse_result_json;
+        if (!p || typeof p !== 'object' || !p.topup_from || !r.transaction_id) return;
+        var f = Repo.findBy('Transactions', 'id', r.transaction_id);
+        if (f && f.type === 'fee') feeRows.push({ tx: f, topup_from: p.topup_from, raw_id: r.id });
+      });
+      var fee = DianaMatch.topupFeeFor(tx, acc.family, feeRows, E.pairMs);
+      if (fee) {
+        var feeRaw = feeRows.filter(function (x) { return x.tx.id === fee.id; })[0];
+        Svc.makeTopup(tx, fee.account_id, { feeTx: fee, rawId: feeRaw ? feeRaw.raw_id : '' });
+        return;
+      }
+    }
+
+    var pair = DianaMatch.transferPair(tx, txs, E.pairMs);
+    if (pair) { Svc.pairTransfer(tx, pair.tx, pair.fee, 'system'); return; }
+
+    var waiting = DianaMatch.waitingContextFor(tx, raws, E.contextMs);
+    if (waiting) {
+      applyContext(tx, waiting.parse_result_json.context || DianaMatch.contextInfo(waiting.source_app, ''), waiting.id,
+        [waiting.title, waiting.subtitle, waiting.body].join(' '), E);
+      Repo.update('RawNotifications', waiting.id, { transaction_id: tx.id });
+    }
+  }
+
+  /** 8.3 */
+  function handleContext(raw, result, input, E) {
+    var full = Svc.fullText(input);
+    var info = DianaMatch.contextInfo(input.source_app, full);
+    result.context = info;
+    raw.parse_status = 'context_only';
+    if (result.status === 'failed') return null;
+    var target = DianaMatch.contextTarget({ amount: result.amount, received_at: raw.received_at }, recentTxs(), E.contextMs);
+    if (target) {
+      applyContext(target, info, raw.id, full, E);
+      raw.transaction_id = target.id;
+    }
+    return null;
+  }
+
+  /** Category from the context: service (GoFood -> Food & Drinks ...), else keywords on the context text. */
+  function contextCategory(info, contextText, E) {
+    if (info.category_id) return { category_id: info.category_id, category_source: 'context', confidence: 0.85 };
+    var ctx = Svc.catCtx(E.settings);
+    var k = DianaCategorize.matchKeyword((info.merchant + ' ' + contextText).toUpperCase(), ctx.keywordRules, ctx.expenseCategoryIds);
+    if (k) return { category_id: k.category_id, category_source: 'context', confidence: 0.75 };
+    return { category_id: 'lain', category_source: 'default', confidence: 0.2 };
+  }
+
+  function applyContext(tx, info, rawId, contextText, E) {
+    var current = Repo.findBy('Transactions', 'id', tx.id) || tx;
+    var patch = { raw_ids: Svc.appendRaw(current, rawId) };
+    if (info.merchant) { patch.merchant_raw = info.merchant; patch.merchant_norm = DianaUtil.normalizeMerchant(info.merchant); }
+    if (!current.note && info.service) patch.note = info.service;
+    // MerchantRules and the user's own choice outrank the context layer (8.7)
+    if (current.category_source !== 'user' && current.category_source !== 'merchant_rule') {
+      var cat = contextCategory(info, contextText, E);
+      if (cat.confidence > (current.confidence || 0) || current.category_id === 'lain') {
+        patch.category_id = cat.category_id; patch.category_source = cat.category_source; patch.confidence = cat.confidence;
+        if (current.status === 'needs_review' || current.status === 'confirmed') patch.status = Svc.statusFor(cat.confidence);
+      }
+    }
+    return Svc.updateTx(current.id, patch, 'system', 'context');
+  }
+
+  return { capture: capture, captureQueued: captureQueued, processQueued: processQueued, reparse: reparse, sweep: sweep, env: env };
 })();
 
 // ===== main.gs =====
@@ -1386,6 +1932,21 @@ var ROUTES_ = {
   'bootstrap': { fn: function (d) { return Api.bootstrap(d); } },
   'tx.list': { fn: function (d) { return Api.txList(d); } },
   'tx.create': { write: true, fn: function (d) { return Api.txCreate(d, 'manual'); } },
+  'tx.get': { fn: function (d) { return TxEdit.get(d); } },
+  'tx.update': { write: true, fn: function (d) { return TxEdit.update(d); } },
+  'tx.void': { write: true, fn: function (d) { return TxEdit.voidTx(d); } },
+  'tx.split': { write: true, fn: function (d) { return TxEdit.split(d); } },
+  'tx.merge': { write: true, fn: function (d) { return TxEdit.merge(d); } },
+  'tx.unmerge': { write: true, fn: function (d) { return TxEdit.unmerge(d); } },
+  'tx.link': { write: true, fn: function (d) { return TxEdit.link(d); } },
+  'review.list': { write: true, fn: function () { return TxEdit.reviewList(); } },
+  'rule.list': { fn: function () { return TxEdit.ruleList(); } },
+  'rule.upsert': { write: true, fn: function (d) { return TxEdit.ruleUpsert(d); } },
+  'rule.delete': { write: true, fn: function (d) { return TxEdit.ruleDelete(d); } },
+  'template.list': { fn: function () { return TxEdit.templateList(); } },
+  'template.upsert': { write: true, fn: function (d) { return TxEdit.templateUpsert(d); } },
+  'template.test': { fn: function (d) { return TxEdit.templateTest(d); } },
+  'raw.reparse': { write: true, fn: function (d) { return TxEdit.rawReparse(d); } },
   'raw.list': { fn: function (d) { return Api.rawList(d); } },
   'parser.test': { fn: function (d) { return Api.parserTest(d); } },
   'account.upsert': { write: true, fn: function (d) { return Api.accountUpsert(d); } },
@@ -1556,6 +2117,15 @@ var Repo = (function () {
     return next;
   }
 
+  /** Delete the row with this key (default field 'id'). Returns the removed object or null. */
+  function remove(table, keyValue, keyField) {
+    var current = findBy(table, keyField || 'id', keyValue);
+    if (!current) return null;
+    sheet(table).deleteRow(current._row);
+    delete cache_[table];
+    return current;
+  }
+
   function newId(prefix) {
     var rnd = Math.floor(Math.random() * 1679616).toString(36);
     while (rnd.length < 4) rnd = '0' + rnd;
@@ -1620,7 +2190,7 @@ var Repo = (function () {
   function resetRequestCache() { cache_ = {}; headers_ = {}; }
 
   return {
-    all: all, tail: tail, insert: insert, update: update, findBy: findBy, newId: newId,
+    all: all, tail: tail, insert: insert, update: update, remove: remove, findBy: findBy, newId: newId,
     settings: settings, setSetting: setSetting, audit: audit, logError: logError, sha256Hex: sha256Hex,
     readCacheGet: readCacheGet, readCachePut: readCachePut, readCacheBust: readCacheBust,
     resetRequestCache: resetRequestCache, userError: userError, strip: strip,
@@ -1777,6 +2347,181 @@ function telegramDeleteWebhook() {
   Logger.log(JSON.stringify(Telegram.api('deleteWebhook', {})));
 }
 
+// ===== svc.gs =====
+/**
+ * Diana — shared backend helpers (Repo + core glue) used by api.gs, capture.gs and txedit.gs.
+ */
+var Svc = (function () {
+  var MAX_TEXT = 2000;
+
+  function text(v) { return String(v === null || v === undefined ? '' : v).slice(0, MAX_TEXT); }
+
+  function activeAccounts() { return Repo.all('Accounts').filter(function (a) { return a.active !== false; }); }
+
+  function accountById(id) { return Repo.findBy('Accounts', 'id', id); }
+
+  function categoriesById() {
+    var map = {};
+    Repo.all('Categories').forEach(function (c) { map[c.id] = c; });
+    return map;
+  }
+
+  function catCtx(settings) {
+    var cats = Repo.all('Categories').filter(function (c) { return c.active !== false; });
+    return {
+      settings: settings,
+      keywordRules: Repo.all('KeywordRules'),
+      merchantRules: Repo.all('MerchantRules'),
+      expenseCategoryIds: cats.filter(function (c) { return c.kind === 'expense'; }).map(function (c) { return c.id; }),
+      incomeCategoryIds: cats.filter(function (c) { return c.kind === 'income'; }).map(function (c) { return c.id; })
+    };
+  }
+
+  function templates() { return DianaTemplates.effective(Repo.all('ParserTemplates')); }
+
+  function parseCtx(settings) { return { accounts: activeAccounts(), settings: settings, templates: templates() }; }
+
+  function fullText(input) { return [input.title, input.subtitle, input.body].join(' '); }
+
+  /** confirmed / needs_review from confidence (8.7), pending stays pending. */
+  function statusFor(confidence, opts) {
+    opts = opts || {};
+    if (opts.pending) return 'pending';
+    if (opts.conflict) return 'needs_review';
+    return confidence >= 0.7 ? 'confirmed' : 'needs_review';
+  }
+
+  function categorizeParse(result, input, settings) {
+    return DianaCategorize.categorize({
+      type: result.type_hint, direction: result.direction, amount: result.amount,
+      merchant_norm: DianaUtil.normalizeMerchant(result.merchant_raw),
+      text: fullText(input) + ' ' + (result.bank_category || '')
+    }, catCtx(settings));
+  }
+
+  function buildFromParse(result, input, rawId, occurredAt, now, settings) {
+    var cat = categorizeParse(result, input, settings);
+    return DianaTx.build({
+      id: Repo.newId('tx'), now: now, occurred_at: occurredAt,
+      account_id: result.account_id, direction: result.direction, type: cat.type || result.type_hint,
+      amount: result.amount, merchant_raw: result.merchant_raw,
+      category_id: cat.category_id, category_source: cat.category_source, confidence: cat.confidence,
+      status: statusFor(cat.confidence, { pending: result.status === 'pending', conflict: result.direction_conflict }),
+      source: 'notification', raw_ids: rawId
+    }, settings);
+  }
+
+  function insertTx(tx, actor) {
+    Repo.insert('Transactions', tx);
+    Repo.audit(actor || 'system', 'transaction', tx.id, 'create', null, tx);
+    return tx;
+  }
+
+  /** Update a transaction with an audit row. Returns the new object. */
+  function updateTx(id, patch, actor, action) {
+    var before = Repo.findBy('Transactions', 'id', id);
+    if (!before) throw Repo.userError('not_found');
+    patch.updated_at = DianaUtil.nowIso();
+    var after = Repo.update('Transactions', id, patch);
+    Repo.audit(actor || 'system', 'transaction', id, action || 'update', before, after);
+    return after;
+  }
+
+  function appendRaw(tx, rawId) {
+    var ids = DianaUtil.splitList(tx.raw_ids);
+    if (rawId && ids.indexOf(rawId) < 0) ids.push(rawId);
+    return ids.join(',');
+  }
+
+  var INTERNAL = { type: 'transfer_internal', category_id: 'transfer_internal', category_source: 'default', confidence: 1 };
+  function internalPatch(extra) {
+    var p = {};
+    for (var k in INTERNAL) p[k] = INTERNAL[k];
+    for (var j in extra) p[j] = extra[j];
+    return p;
+  }
+
+  /**
+   * Own money moved from one account to another without an `in` notice (8.6, top-ups):
+   * the `out` becomes transfer_internal and a linked `in` is added on the target account.
+   * feeTx (optional): the fee notice that revealed it, linked to the out so it isn't reused.
+   */
+  function makeTopup(outTx, toAccountId, opts) {
+    opts = opts || {};
+    var settings = Repo.settings();
+    var from = accountById(outTx.account_id);
+    var inTx = DianaTx.build({
+      id: Repo.newId('tx'), now: DianaUtil.nowIso(), occurred_at: outTx.occurred_at,
+      account_id: toAccountId, direction: 'in', type: 'transfer_internal', amount: outTx.amount,
+      merchant_raw: 'Top-up from ' + (from ? from.name : outTx.account_id),
+      category_id: 'transfer_internal', category_source: 'default', confidence: 1, status: 'confirmed',
+      source: opts.source || 'notification', raw_ids: opts.rawId || '', linked_id: outTx.id,
+      note: opts.note || ''
+    }, settings);
+    insertTx(inTx, opts.actor);
+    var out = updateTx(outTx.id, internalPatch({ status: 'confirmed', linked_id: inTx.id }), opts.actor, 'topup_pair');
+    if (opts.feeTx) updateTx(opts.feeTx.id, { linked_id: outTx.id }, opts.actor, 'topup_fee_link');
+    return { out: out, in: inTx };
+  }
+
+  /** 8.6 pair: both transfer_internal and linked; the difference (if any) becomes a Bank Fees tx. */
+  function pairTransfer(tx, other, fee, actor) {
+    var a = updateTx(tx.id, internalPatch({ status: tx.status === 'pending' ? 'pending' : 'confirmed', linked_id: other.id }), actor, 'transfer_pair');
+    var b = updateTx(other.id, internalPatch({ status: other.status === 'pending' ? 'pending' : 'confirmed', linked_id: tx.id }), actor, 'transfer_pair');
+    if (fee > 0) {
+      var out = tx.direction === 'out' ? a : b;
+      insertTx(DianaTx.build({
+        id: Repo.newId('tx'), now: DianaUtil.nowIso(), occurred_at: out.occurred_at, account_id: out.account_id,
+        direction: 'out', type: 'fee', amount: fee, merchant_raw: 'Transfer fee', category_id: 'biaya_bank',
+        category_source: 'default', confidence: 0.9, status: 'confirmed', source: out.source, linked_id: out.id
+      }, Repo.settings()), actor);
+    }
+    return { a: a, b: b };
+  }
+
+  /** Remember a user's category for a merchant (MerchantRules, 6.5). Generic texts are never remembered. */
+  function rememberMerchant(norm, categoryId, accountHint) {
+    if (DianaCategorize.isGenericMerchant(norm)) return null;
+    var now = DianaUtil.nowIso();
+    var existing = Repo.findBy('MerchantRules', 'merchant_norm', norm);
+    if (existing) {
+      var after = Repo.update('MerchantRules', norm, { category_id: categoryId, last_used_at: now }, 'merchant_norm');
+      Repo.audit('user', 'merchant_rule', norm, 'update', existing, after);
+      return after;
+    }
+    var row = { merchant_norm: norm, category_id: categoryId, account_hint: accountHint || '', created_from: 'user', hits: 0, last_used_at: now };
+    Repo.insert('MerchantRules', row);
+    Repo.audit('user', 'merchant_rule', norm, 'create', null, row);
+    return row;
+  }
+
+  function slimTx(t) {
+    return {
+      id: t.id, occurred_at: t.occurred_at, period_id: t.period_id, account_id: t.account_id,
+      direction: t.direction, type: t.type, amount: t.amount, merchant_raw: t.merchant_raw,
+      category_id: t.category_id, category_source: t.category_source, confidence: t.confidence,
+      status: t.status, source: t.source, note: t.note, raw_ids: t.raw_ids, linked_id: t.linked_id,
+      split_parent_id: t.split_parent_id, is_large_oneoff: t.is_large_oneoff, exclude_from_avg: t.exclude_from_avg
+    };
+  }
+
+  function slimRaw(r) {
+    return {
+      id: r.id, received_at: r.received_at, source_app: r.source_app, title: r.title, subtitle: r.subtitle,
+      body: r.body, parse_status: r.parse_status, parse_result: r.parse_result_json,
+      transaction_id: r.transaction_id, parser_version: r.parser_version
+    };
+  }
+
+  return {
+    text: text, activeAccounts: activeAccounts, accountById: accountById, categoriesById: categoriesById,
+    catCtx: catCtx, templates: templates, parseCtx: parseCtx, fullText: fullText, statusFor: statusFor,
+    categorizeParse: categorizeParse, buildFromParse: buildFromParse, insertTx: insertTx, updateTx: updateTx,
+    appendRaw: appendRaw, internalPatch: internalPatch, makeTopup: makeTopup, pairTransfer: pairTransfer,
+    rememberMerchant: rememberMerchant, slimTx: slimTx, slimRaw: slimRaw
+  };
+})();
+
 // ===== telegram.gs =====
 /**
  * Diana — bot Telegram sebagai input cadangan (Bagian 13).
@@ -1891,4 +2636,356 @@ var Telegram = (function () {
   }
 
   return { handleUpdate: handleUpdate, api: api, send: send, handleText: handleText };
+})();
+
+// ===== txedit.gs =====
+/**
+ * Diana — transaction edits from the PWA (PRD 7, 14.4, 14.5): get, update, void, split, merge/unmerge,
+ * link, review list; rules & parser templates. Every change is written to AuditLog.
+ */
+var TxEdit = (function () {
+  var TYPES = ['expense', 'income', 'transfer_internal', 'refund', 'cashback', 'reimbursement', 'fee', 'adjustment'];
+
+  function must(id) {
+    var t = Repo.findBy('Transactions', 'id', String(id || ''));
+    if (!t) throw Repo.userError('not_found');
+    return t;
+  }
+
+  /** Detail: tx + its raw notifications + linked tx + split parts + change history. */
+  function get(d) {
+    var t = must(d.id);
+    var rawIds = DianaUtil.splitList(t.raw_ids);
+    var raws = Repo.all('RawNotifications').filter(function (r) { return rawIds.indexOf(r.id) >= 0; }).map(Svc.slimRaw);
+    var linked = t.linked_id ? Repo.findBy('Transactions', 'id', t.linked_id) : null;
+    var parts = Repo.all('Transactions').filter(function (x) { return x.split_parent_id === t.id && x.status !== 'void'; }).map(Svc.slimTx);
+    var history = Repo.all('AuditLog').filter(function (a) { return a.entity === 'transaction' && a.entity_id === t.id; })
+      .map(function (a) { return { at: a.at, actor: a.actor, action: a.action, before: a.before_json, after: a.after_json }; });
+    return { data: { tx: Svc.slimTx(t), raws: raws, linked: linked ? Svc.slimTx(linked) : null, parts: parts, history: history } };
+  }
+
+  /** Type implied by a category (system categories, income vs expense). */
+  function typeForCategory(cat, t) {
+    if (cat.kind === 'system') return cat.id === 'penyesuaian' ? 'adjustment' : 'transfer_internal';
+    if (cat.kind === 'income') return cat.id === 'cashback' ? 'cashback' : (t.type === 'refund' || t.type === 'reimbursement' ? t.type : 'income');
+    if (t.type === 'fee' || t.type === 'refund' || t.type === 'reimbursement') return t.type;
+    return 'expense';
+  }
+
+  /**
+   * d: { id, category_id?, type?, account_id?, occurred_at?, note?, exclude_from_avg?, status?: 'confirmed',
+   *      to_account_id? (with type transfer_internal: money moved to an own account), remember_merchant? (default true) }
+   */
+  function update(d) {
+    var t = must(d.id);
+    if (t.status === 'void') throw Repo.userError('tx_void');
+    var cats = Svc.categoriesById();
+    var patch = {};
+    var decided = false;
+
+    if (d.to_account_id) {
+      if (!Svc.accountById(d.to_account_id) || d.to_account_id === t.account_id) throw Repo.userError('invalid_account');
+      if (t.direction !== 'out' || t.linked_id) throw Repo.userError('cannot_link');
+      var res = Svc.makeTopup(t, d.to_account_id, { source: 'manual', actor: 'user', note: 'Marked as top-up in Review' });
+      return { data: Svc.slimTx(res.out) };
+    }
+    if (d.category_id !== undefined) {
+      var cat = cats[d.category_id];
+      if (!cat) throw Repo.userError('invalid_category');
+      patch.category_id = cat.id;
+      patch.category_source = 'user';
+      patch.confidence = 1;
+      patch.type = typeForCategory(cat, t);
+      decided = true;
+    }
+    if (d.type !== undefined) {
+      if (TYPES.indexOf(d.type) < 0) throw Repo.userError('invalid_type');
+      patch.type = d.type;
+      if (d.type === 'transfer_internal') { patch.category_id = 'transfer_internal'; patch.category_source = 'user'; patch.confidence = 1; }
+      if (d.type === 'adjustment') { patch.category_id = 'penyesuaian'; patch.category_source = 'user'; patch.confidence = 1; }
+      if (d.type === 'fee' && d.category_id === undefined) { patch.category_id = 'biaya_bank'; patch.category_source = 'user'; patch.confidence = 1; }
+      decided = true;
+    }
+    if (d.account_id !== undefined) {
+      if (!Svc.accountById(d.account_id)) throw Repo.userError('invalid_account');
+      patch.account_id = d.account_id;
+      decided = true;
+    }
+    if (d.occurred_at !== undefined) {
+      var iso = DianaUtil.normalizeIso(d.occurred_at);
+      if (!iso) throw Repo.userError('invalid_date');
+      patch.occurred_at = iso;
+      patch.period_id = DianaPeriod.fallbackFor(iso, DianaUtil.toInt(Repo.settings().payday_fallback_day, 25)).id;
+    }
+    if (d.note !== undefined) patch.note = Svc.text(d.note).trim().slice(0, 300);
+    if (d.exclude_from_avg !== undefined) patch.exclude_from_avg = !!d.exclude_from_avg;
+    if (d.status === 'confirmed') decided = true;
+    else if (d.status !== undefined) throw Repo.userError('invalid_status');
+
+    if (decided && (t.status === 'needs_review' || t.status === 'possible_duplicate' || (d.status === 'confirmed' && t.status === 'pending'))) {
+      patch.status = 'confirmed';
+      if (t.status === 'possible_duplicate') patch.linked_id = '';
+    }
+    var after = Svc.updateTx(t.id, patch, 'user', 'update');
+
+    var remember = d.remember_merchant === undefined ? true : !!d.remember_merchant;
+    if (d.category_id !== undefined && remember && cats[d.category_id].kind !== 'system') {
+      Svc.rememberMerchant(after.merchant_norm, d.category_id, after.account_id);
+    }
+    return { data: Svc.slimTx(after) };
+  }
+
+  /** Soft delete (stays in the sheet and AuditLog). Split parts go with their parent. */
+  function voidTx(d) {
+    var t = must(d.id);
+    var after = t.status === 'void' ? t : Svc.updateTx(t.id, { status: 'void' }, 'user', 'void');
+    Repo.all('Transactions').filter(function (x) { return x.split_parent_id === t.id && x.status !== 'void'; })
+      .forEach(function (x) { Svc.updateTx(x.id, { status: 'void' }, 'user', 'void'); });
+    return { data: Svc.slimTx(after) };
+  }
+
+  /** d: { id, parts: [{ amount, category_id, note? }] } — sum must equal the total. Parent becomes void. */
+  function split(d) {
+    var t = must(d.id);
+    if (t.status === 'void') throw Repo.userError('tx_void');
+    var parts = Array.isArray(d.parts) ? d.parts : [];
+    if (parts.length < 2) throw Repo.userError('split_needs_2_parts');
+    var cats = Svc.categoriesById();
+    var sum = 0;
+    parts.forEach(function (p) {
+      var a = typeof p.amount === 'number' ? p.amount : DianaUtil.parseAmountText(p.amount);
+      if (!a || Math.round(a) !== a || a <= 0) throw Repo.userError('invalid_amount');
+      if (!cats[p.category_id]) throw Repo.userError('invalid_category');
+      p.amount = a;
+      sum += a;
+    });
+    if (sum !== t.amount) throw Repo.userError('split_sum_mismatch');
+    var settings = Repo.settings();
+    var now = DianaUtil.nowIso();
+    var created = parts.map(function (p) {
+      var cat = cats[p.category_id];
+      return Svc.insertTx(DianaTx.build({
+        id: Repo.newId('tx'), now: now, occurred_at: t.occurred_at, account_id: t.account_id, direction: t.direction,
+        type: typeForCategory(cat, t), amount: p.amount, merchant_raw: t.merchant_raw, category_id: cat.id,
+        category_source: 'user', confidence: 1, status: t.status === 'pending' ? 'pending' : 'confirmed', source: t.source,
+        raw_ids: t.raw_ids, split_parent_id: t.id, note: Svc.text(p.note || '').trim().slice(0, 300)
+      }, settings), 'user');
+    });
+    Svc.updateTx(t.id, { status: 'void', note: (t.note ? t.note + ' · ' : '') + 'split into ' + parts.length }, 'user', 'split');
+    return { data: created.map(Svc.slimTx) };
+  }
+
+  /** "It's a duplicate": void this tx and move its notifications to the other one. d: { id, into_id? } */
+  function merge(d) {
+    var t = must(d.id);
+    var into = must(d.into_id || t.linked_id);
+    if (into.id === t.id || into.status === 'void') throw Repo.userError('invalid_merge');
+    var ids = DianaUtil.splitList(into.raw_ids);
+    DianaUtil.splitList(t.raw_ids).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+    Svc.updateTx(into.id, { raw_ids: ids.join(',') }, 'user', 'merge_in');
+    var after = Svc.updateTx(t.id, { status: 'void', linked_id: into.id }, 'user', 'merge');
+    return { data: Svc.slimTx(after) };
+  }
+
+  /**
+   * "These are 2 transactions": a possible_duplicate is kept as its own tx; a tx voided by merge is restored.
+   */
+  function unmerge(d) {
+    var t = must(d.id);
+    if (t.status === 'possible_duplicate') {
+      var after = Svc.updateTx(t.id, { status: Svc.statusFor(t.confidence || 0), linked_id: '' }, 'user', 'keep_both');
+      return { data: Svc.slimTx(after) };
+    }
+    var merged = Repo.all('AuditLog').some(function (a) { return a.entity_id === t.id && a.action === 'merge'; });
+    if (t.status !== 'void' || !merged || !t.linked_id) throw Repo.userError('not_merged');
+    var into = Repo.findBy('Transactions', 'id', t.linked_id);
+    if (into) {
+      var mine = DianaUtil.splitList(t.raw_ids);
+      var keep = DianaUtil.splitList(into.raw_ids).filter(function (id) { return mine.indexOf(id) < 0; });
+      Svc.updateTx(into.id, { raw_ids: keep.join(',') }, 'user', 'unmerge_out');
+    }
+    var restored = Svc.updateTx(t.id, { status: 'needs_review', linked_id: '' }, 'user', 'unmerge');
+    return { data: Svc.slimTx(restored) };
+  }
+
+  /**
+   * Link two transactions. d: { id, linked_id, as: 'transfer'|'refund'|'reimbursement' }
+   *  transfer: both become transfer_internal (out + in of different accounts)
+   *  refund / reimbursement: the `in` one gets that type and points to the original expense
+   */
+  function link(d) {
+    var a = must(d.id), b = must(d.linked_id);
+    if (a.id === b.id || a.status === 'void' || b.status === 'void') throw Repo.userError('invalid_link');
+    var as = d.as || 'transfer';
+    if (as === 'transfer') {
+      if (a.direction === b.direction || a.account_id === b.account_id) throw Repo.userError('invalid_link');
+      var out = a.direction === 'out' ? a : b, inn = a.direction === 'out' ? b : a;
+      var fee = out.amount - inn.amount;
+      if (fee < 0) throw Repo.userError('invalid_link');
+      var r = Svc.pairTransfer(a, b, fee, 'user');
+      return { data: [Svc.slimTx(r.a), Svc.slimTx(r.b)] };
+    }
+    if (as !== 'refund' && as !== 'reimbursement') throw Repo.userError('invalid_link');
+    var inTx = a.direction === 'in' ? a : b, orig = a.direction === 'in' ? b : a;
+    if (inTx.direction !== 'in' || orig.direction !== 'out') throw Repo.userError('invalid_link');
+    var after = Svc.updateTx(inTx.id, {
+      type: as, linked_id: orig.id, category_id: orig.category_id, category_source: 'user', confidence: 1,
+      status: inTx.status === 'pending' ? 'pending' : 'confirmed'
+    }, 'user', 'link_' + as);
+    return { data: [Svc.slimTx(after), Svc.slimTx(orig)] };
+  }
+
+  /** Review inbox (14.5). Runs the time-based sweep first (pending timeout, unmatched contexts). */
+  function reviewList() {
+    Capture.sweep();
+    var all = Repo.all('Transactions');
+    var rawsById = {};
+    Repo.all('RawNotifications').forEach(function (r) { rawsById[r.id] = r; });
+    var byId = {};
+    all.forEach(function (t) { byId[t.id] = t; });
+    var usage = {};
+    all.forEach(function (t) { if (t.status !== 'void') usage[t.category_id] = (usage[t.category_id] || 0) + 1; });
+    var items = all.filter(DianaReview.needsReview)
+      .sort(function (a, b) { return DianaUtil.ms(b.occurred_at) - DianaUtil.ms(a.occurred_at); })
+      .map(function (t) {
+        var firstRaw = rawsById[DianaUtil.splitList(t.raw_ids)[0]];
+        var acc = Svc.accountById(t.account_id);
+        return {
+          kind: DianaReview.kind(t, rawsById), tx: Svc.slimTx(t),
+          snippet: firstRaw ? [firstRaw.source_app, firstRaw.title, firstRaw.body].filter(Boolean).join(' · ').slice(0, 240) : '',
+          linked: t.linked_id && byId[t.linked_id] ? Svc.slimTx(byId[t.linked_id]) : null,
+          account_type: acc ? acc.type : ''
+        };
+      });
+    var cats = Repo.all('Categories').filter(function (c) { return c.active !== false; });
+    return {
+      data: {
+        items: items,
+        chips: { expense: DianaReview.chipOrder(cats, usage, 'expense'), income: DianaReview.chipOrder(cats, usage, 'income') }
+      }
+    };
+  }
+
+  // ---------------------------------------------------------------- rules (6.5, 6.6)
+  function ruleList() {
+    return { data: { merchant: Repo.all('MerchantRules').map(Repo.strip), keyword: Repo.all('KeywordRules').map(Repo.strip) } };
+  }
+
+  /** d: { kind: 'merchant', merchant_norm, category_id } | { kind: 'keyword', keyword, category_id, priority?, match? } */
+  function ruleUpsert(d) {
+    var cats = Svc.categoriesById();
+    if (!cats[d.category_id]) throw Repo.userError('invalid_category');
+    if (d.kind === 'merchant') {
+      var norm = DianaUtil.normalizeMerchant(d.merchant_norm || d.merchant || '');
+      if (!norm) throw Repo.userError('merchant_required');
+      var before = Repo.findBy('MerchantRules', 'merchant_norm', norm);
+      var row = before
+        ? Repo.update('MerchantRules', norm, { category_id: d.category_id }, 'merchant_norm')
+        : Repo.insert('MerchantRules', { merchant_norm: norm, category_id: d.category_id, account_hint: '', created_from: 'user', hits: 0, last_used_at: DianaUtil.nowIso() });
+      Repo.audit('user', 'merchant_rule', norm, before ? 'update' : 'create', before, row);
+      return { data: Repo.strip(row) };
+    }
+    if (d.kind === 'keyword') {
+      var kw = Svc.text(d.keyword).trim().toUpperCase();
+      if (!kw) throw Repo.userError('keyword_required');
+      var match = ['contains', 'word', 'regex'].indexOf(d.match) >= 0 ? d.match : 'contains';
+      if (match === 'regex') { try { new RegExp(d.keyword, 'i'); } catch (e) { throw Repo.userError('invalid_regex'); } kw = Svc.text(d.keyword).trim(); }
+      var prio = DianaUtil.toInt(d.priority, 50);
+      var old = Repo.findBy('KeywordRules', 'keyword', kw);
+      var next = old
+        ? Repo.update('KeywordRules', kw, { category_id: d.category_id, priority: prio, match: match }, 'keyword')
+        : Repo.insert('KeywordRules', { keyword: kw, category_id: d.category_id, priority: prio, match: match });
+      Repo.audit('user', 'keyword_rule', kw, old ? 'update' : 'create', old, next);
+      return { data: Repo.strip(next) };
+    }
+    throw Repo.userError('invalid_kind');
+  }
+
+  function ruleDelete(d) {
+    var table = d.kind === 'merchant' ? 'MerchantRules' : d.kind === 'keyword' ? 'KeywordRules' : null;
+    if (!table) throw Repo.userError('invalid_kind');
+    var field = d.kind === 'merchant' ? 'merchant_norm' : 'keyword';
+    var gone = Repo.remove(table, String(d.key || ''), field);
+    if (!gone) throw Repo.userError('not_found');
+    Repo.audit('user', d.kind + '_rule', d.key, 'delete', gone, null);
+    return { data: { deleted: d.key } };
+  }
+
+  // ---------------------------------------------------------------- parser templates (6.7, Parser Lab)
+  function templateList() {
+    var sheet = {};
+    Repo.all('ParserTemplates').forEach(function (r) { sheet[r.id] = true; });
+    var builtin = {};
+    DianaTemplates.BUILTINS.forEach(function (b) { builtin[b.id] = true; });
+    var byId = {};
+    DianaTemplates.BUILTINS.forEach(function (b) { byId[b.id] = b; });
+    Repo.all('ParserTemplates').forEach(function (r) { byId[r.id] = Repo.strip(r); });
+    return {
+      data: Object.keys(byId).map(function (id) {
+        var t = byId[id];
+        return {
+          id: t.id, source_app: t.source_app, name: t.name, match_regex: t.match_regex, field_map_json: DianaTemplates.fieldMap(t),
+          direction: t.direction, type_hint: t.type_hint, account_id: t.account_id, priority: t.priority,
+          active: t.active !== false && String(t.active) !== 'false', sample_text: t.sample_text,
+          builtin: !!builtin[id], edited: !!(builtin[id] && sheet[id])
+        };
+      })
+    };
+  }
+
+  function cleanTemplate(d) {
+    var t = {
+      id: d.id ? String(d.id).replace(/[^a-z0-9_]/gi, '') : Repo.newId('tpl'),
+      source_app: Svc.text(d.source_app).trim(), name: Svc.text(d.name).trim().slice(0, 80) || 'Template',
+      match_regex: Svc.text(d.match_regex), field_map_json: d.field_map_json,
+      direction: d.direction === 'in' ? 'in' : 'out', type_hint: Svc.text(d.type_hint || '').trim(),
+      account_id: Svc.text(d.account_id || '').trim(), priority: DianaUtil.toInt(d.priority, 50),
+      active: d.active === undefined ? true : !!d.active, sample_text: Svc.text(d.sample_text).slice(0, 500)
+    };
+    if (!t.source_app) throw Repo.userError('source_app_required');
+    try { DianaTemplates.compile(t); } catch (e) { throw Repo.userError('invalid_regex'); }
+    var map = DianaTemplates.fieldMap(t);
+    if (!map.amount) throw Repo.userError('amount_group_required');
+    t.field_map_json = map;
+    if (t.type_hint && TYPES.indexOf(t.type_hint) < 0) throw Repo.userError('invalid_type');
+    if (t.account_id && !Svc.accountById(t.account_id)) throw Repo.userError('invalid_account');
+    return t;
+  }
+
+  function templateUpsert(d) {
+    var t = cleanTemplate(d);
+    var before = Repo.findBy('ParserTemplates', 'id', t.id);
+    if (before) Repo.update('ParserTemplates', t.id, t); else Repo.insert('ParserTemplates', t);
+    Repo.audit('user', 'parser_template', t.id, before ? 'update' : 'create', before, t);
+    return { data: t };
+  }
+
+  /** Try a (draft) template against every stored notification of its app(s). */
+  function templateTest(d) {
+    var t = cleanTemplate(d);
+    var apps = DianaUtil.splitList(t.source_app).map(function (a) { return a.toLowerCase(); });
+    var raws = Repo.all('RawNotifications').filter(function (r) { return apps.indexOf(String(r.source_app).toLowerCase()) >= 0; });
+    var matched = [], missed = [];
+    raws.forEach(function (r) {
+      var f = DianaTemplates.apply(t, [r.title, r.subtitle, r.body].join(' \n '));
+      (f ? matched : missed).push({ id: r.id, received_at: r.received_at, body: r.body, fields: f, parse_status: r.parse_status });
+    });
+    return { data: { total: raws.length, matched: matched.length, samples: matched.slice(-10), missed: missed.slice(-10) } };
+  }
+
+  /** Re-run raws that have no transaction (one by id, or all with a status, default 'failed'). */
+  function rawReparse(d) {
+    var E = Capture.env();
+    var rows = d.id ? [Repo.findBy('RawNotifications', 'id', String(d.id))].filter(Boolean)
+      : Repo.all('RawNotifications').filter(function (r) { return r.parse_status === (d.status || 'failed') && !r.transaction_id; });
+    rows.sort(function (a, b) { return DianaUtil.ms(a.received_at) - DianaUtil.ms(b.received_at); });
+    var out = rows.map(function (r) { return { id: r.id, before: r.parse_status, after: Capture.reparse(r, E) }; });
+    return { data: { count: out.length, items: out } };
+  }
+
+  return {
+    get: get, update: update, voidTx: voidTx, split: split, merge: merge, unmerge: unmerge, link: link,
+    reviewList: reviewList, ruleList: ruleList, ruleUpsert: ruleUpsert, ruleDelete: ruleDelete,
+    templateList: templateList, templateUpsert: templateUpsert, templateTest: templateTest, rawReparse: rawReparse
+  };
 })();

@@ -1,166 +1,16 @@
 /**
- * Diana — implementasi action Fase 0.
- * Logika bisnis ada di core/*.js (pure); file ini hanya merangkai core + Repo.
+ * Diana — read actions, manual input, raw inbox, parser lab, accounts & settings.
+ * Capture is in capture.gs, transaction edits in txedit.gs. Business logic lives in core/*.js (pure).
  */
 var Api = (function () {
-  var DUP_HASH_WINDOW_MS = 10 * 60 * 1000;
-  var CROSS_APP_WINDOW_MS = 3 * 60 * 1000;
-  var MAX_TEXT = 2000;
-
-  function text(v) { return String(v === null || v === undefined ? '' : v).slice(0, MAX_TEXT); }
-
-  function activeAccounts() { return Repo.all('Accounts').filter(function (a) { return a.active !== false; }); }
-
-  function categoriesById() {
-    var map = {};
-    Repo.all('Categories').forEach(function (c) { map[c.id] = c; });
-    return map;
-  }
-
-  function catCtx(settings) {
-    var cats = Repo.all('Categories').filter(function (c) { return c.active !== false; });
-    return {
-      settings: settings,
-      keywordRules: Repo.all('KeywordRules'),
-      expenseCategoryIds: cats.filter(function (c) { return c.kind === 'expense'; }).map(function (c) { return c.id; }),
-      incomeCategoryIds: cats.filter(function (c) { return c.kind === 'income'; }).map(function (c) { return c.id; })
-    };
-  }
+  // call-time wrappers: Apps Script loads files in any order, so no module-level references to other files
+  function text(v) { return Svc.text(v); }
+  function categoriesById() { return Svc.categoriesById(); }
+  function catCtx(s) { return Svc.catCtx(s); }
+  function slimTx(t) { return Svc.slimTx(t); }
 
   function ping() {
     return { data: { version: DIANA_VERSION, parser: DianaParse.VERSION, setup: !!PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID') } };
-  }
-
-  // ---------------------------------------------------------------- capture (Bagian 8, Fase 0)
-  function newRaw(d) {
-    var input = {
-      source_app: text(d.source_app).trim(),
-      title: text(d.title), subtitle: text(d.subtitle), body: text(d.body)
-    };
-    if (!input.source_app) throw Repo.userError('source_app_required');
-    return {
-      id: Repo.newId('raw'), received_at: DianaUtil.normalizeIso(d.received_at) || DianaUtil.nowIso(),
-      source_app: input.source_app, title: input.title, subtitle: input.subtitle, body: input.body,
-      body_hash: Repo.sha256Hex(input.source_app + '\n' + input.title + '\n' + input.body),
-      parse_status: '', parse_result_json: '', transaction_id: '', parser_version: DianaParse.VERSION
-    };
-  }
-
-  /** Runs under the script lock: first any queued raws, then this one. */
-  function capture(d) {
-    var raw = newRaw(d);
-    processQueued();
-    var notify = processRaw(raw);
-    Repo.insert('RawNotifications', raw);
-    return { data: { raw_id: raw.id, parse_status: raw.parse_status, transaction_id: raw.transaction_id || null }, notify: notify };
-  }
-
-  /** Lock busy: never lose a notification. Store it as 'queued'; the next capture processes it. */
-  function captureQueued(d) {
-    var raw = newRaw(d);
-    raw.parse_status = 'queued';
-    Repo.insert('RawNotifications', raw);
-    return { data: { raw_id: raw.id, parse_status: 'queued', transaction_id: null }, notify: null };
-  }
-
-  function processQueued() {
-    Repo.tail('RawNotifications', 300).filter(function (r) { return r.parse_status === 'queued'; }).forEach(function (r) {
-      var raw = {
-        id: r.id, received_at: DianaUtil.normalizeIso(r.received_at) || DianaUtil.nowIso(), source_app: r.source_app,
-        title: r.title, subtitle: r.subtitle, body: r.body, body_hash: r.body_hash,
-        parse_status: '', parse_result_json: '', transaction_id: '', parser_version: DianaParse.VERSION
-      };
-      processRaw(raw);
-      Repo.update('RawNotifications', r.id, {
-        parse_status: raw.parse_status, parse_result_json: raw.parse_result_json,
-        transaction_id: raw.transaction_id, parser_version: raw.parser_version
-      });
-    });
-  }
-
-  /** Parse a raw, create/link the transaction, fill raw.parse_status etc. Returns the notify text or null. */
-  function processRaw(raw) {
-    var settings = Repo.settings();
-    var now = DianaUtil.nowIso();
-    var input = { source_app: raw.source_app, title: raw.title, subtitle: raw.subtitle, body: raw.body };
-    var receivedAt = raw.received_at;
-    var recent = Repo.tail('RawNotifications', 300).filter(function (r) { return r.id !== raw.id && r.parse_status !== 'queued'; });
-
-    // 8.1.1 kiriman ganda dari Shortcut
-    var recvMs = DianaUtil.ms(receivedAt);
-    var dup = recent.some(function (r) {
-      return r.body_hash === raw.body_hash && r.parse_status !== 'duplicate' && Math.abs(DianaUtil.ms(r.received_at) - recvMs) <= DUP_HASH_WINDOW_MS;
-    });
-    if (dup) {
-      raw.parse_status = 'duplicate';
-      return null;
-    }
-
-    var result = DianaParse.parse(input, { accounts: activeAccounts(), settings: settings });
-    raw.parse_result_json = result;
-    var notify = null;
-    var tx = null;
-    var matchId = null;
-
-    if (result.kind === 'ignored') {
-      raw.parse_status = 'ignored';
-    } else if (result.kind === 'failed') {
-      raw.parse_status = 'failed';
-      notify = result.reason === 'unknown_app'
-        ? '⚠️ App "' + input.source_app + '" is not linked to any Diana account. Check the Raw Inbox.'
-        : '⚠️ Couldn\'t read a notification from ' + input.source_app + '. Check the Raw Inbox.';
-    } else if (result.kind === 'context') {
-      // Fase 1: dicocokkan ke transaksi akun (8.3). Raw tetap tersimpan untuk parse ulang.
-      raw.parse_status = 'context_only';
-    } else if (result.status === 'failed') {
-      // Transaksi gagal: tidak dicatat. Fase 1: membatalkan transaksi pending yang cocok (8.5).
-      raw.parse_status = 'parsed';
-    } else if ((matchId = DianaTx.findCrossAppMatch({
-      source_app: input.source_app, account_id: result.account_id, direction: result.direction,
-      amount: result.amount, received_at: receivedAt
-    }, recent, CROSS_APP_WINDOW_MS))) {
-      // Same event already recorded from another app of this account (e.g. myBCA + mBCA): link, don't double.
-      var existing = Repo.findBy('Transactions', 'id', matchId);
-      if (existing) {
-        var ids = DianaUtil.splitList(existing.raw_ids).concat([raw.id]).join(',');
-        var after = Repo.update('Transactions', matchId, { raw_ids: ids, updated_at: now });
-        Repo.audit('system', 'transaction', matchId, 'link_raw', existing, after);
-      }
-      raw.parse_status = 'duplicate';
-      raw.transaction_id = matchId;
-      result.duplicate_of = matchId;
-    } else {
-      tx = buildFromParse(result, input, raw.id, receivedAt, now, settings);
-      Repo.insert('Transactions', tx);
-      Repo.audit('system', 'transaction', tx.id, 'create', null, tx);
-      raw.parse_status = 'parsed';
-      raw.transaction_id = tx.id;
-      if (String(settings.notify_confirm) === 'true') {
-        var cat = categoriesById()[tx.category_id];
-        notify = '✓ ' + DianaUtil.formatRp(tx.amount) + (tx.merchant_raw ? ' · ' + tx.merchant_raw : '') + ' · ' + (cat ? cat.name : tx.category_id);
-      }
-    }
-    return notify;
-  }
-
-  function buildFromParse(result, input, rawId, occurredAt, now, settings) {
-    var merchantNorm = DianaUtil.normalizeMerchant(result.merchant_raw);
-    var fullText = [input.title, input.subtitle, input.body].join(' ');
-    var cat = DianaCategorize.categorize({
-      type: result.type_hint, direction: result.direction, amount: result.amount,
-      merchant_norm: merchantNorm, text: fullText
-    }, catCtx(settings));
-    var status;
-    if (result.status === 'pending') status = 'pending';
-    else if (result.direction_conflict) status = 'needs_review';
-    else status = cat.confidence >= 0.7 ? 'confirmed' : 'needs_review';
-    return DianaTx.build({
-      id: Repo.newId('tx'), now: now, occurred_at: occurredAt,
-      account_id: result.account_id, direction: result.direction, type: result.type_hint,
-      amount: result.amount, merchant_raw: result.merchant_raw,
-      category_id: cat.category_id, category_source: cat.category_source, confidence: cat.confidence,
-      status: status, source: 'notification', raw_ids: rawId
-    }, settings);
   }
 
   // ---------------------------------------------------------------- bootstrap
@@ -229,15 +79,6 @@ var Api = (function () {
     return Object.keys(counts).map(function (k) { return counts[k]; })
       .filter(function (c) { return c.n >= 2; })
       .sort(function (a, b) { return b.n - a.n; }).slice(0, 5);
-  }
-
-  function slimTx(t) {
-    return {
-      id: t.id, occurred_at: t.occurred_at, period_id: t.period_id, account_id: t.account_id,
-      direction: t.direction, type: t.type, amount: t.amount, merchant_raw: t.merchant_raw,
-      category_id: t.category_id, status: t.status, source: t.source, note: t.note, raw_ids: t.raw_ids,
-      is_large_oneoff: t.is_large_oneoff
-    };
   }
 
   // ---------------------------------------------------------------- transaksi
@@ -313,13 +154,7 @@ var Api = (function () {
     return {
       data: {
         total: items.length, counts: statusCounts,
-        items: items.slice(offset, offset + limit).map(function (r) {
-          return {
-            id: r.id, received_at: r.received_at, source_app: r.source_app, title: r.title, subtitle: r.subtitle,
-            body: r.body, parse_status: r.parse_status, parse_result: r.parse_result_json,
-            transaction_id: r.transaction_id, parser_version: r.parser_version
-          };
-        })
+        items: items.slice(offset, offset + limit).map(function (r) { return Svc.slimRaw(r); })
       }
     };
   }
@@ -327,14 +162,10 @@ var Api = (function () {
   function parserTest(d) {
     var settings = Repo.settings();
     var input = { source_app: text(d.source_app), title: text(d.title), subtitle: text(d.subtitle), body: text(d.body) };
-    var result = DianaParse.parse(input, { accounts: activeAccounts(), settings: settings });
+    var result = DianaParse.parse(input, Svc.parseCtx(settings));
     var category = null;
     if (result.kind === 'transaction') {
-      category = DianaCategorize.categorize({
-        type: result.type_hint, direction: result.direction, amount: result.amount,
-        merchant_norm: DianaUtil.normalizeMerchant(result.merchant_raw),
-        text: [input.title, input.subtitle, input.body].join(' ')
-      }, catCtx(settings));
+      category = Svc.categorizeParse(result, input, settings);
     }
     return { data: { result: result, category: category } };
   }
@@ -395,7 +226,7 @@ var Api = (function () {
   function pick(o, keys) { var r = {}; keys.forEach(function (k) { r[k] = o[k]; }); return r; }
 
   return {
-    ping: ping, capture: capture, captureQueued: captureQueued, processQueued: processQueued, bootstrap: bootstrap, txList: txList, txCreate: txCreate,
+    ping: ping, capture: function (d) { return Capture.capture(d); }, captureQueued: function (d) { return Capture.captureQueued(d); }, bootstrap: bootstrap, txList: txList, txCreate: txCreate,
     rawList: rawList, parserTest: parserTest, accountUpsert: accountUpsert, settingsUpdate: settingsUpdate,
     slimTx: slimTx, categoriesById: categoriesById
   };

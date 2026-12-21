@@ -1,0 +1,173 @@
+/**
+ * Diana — shared backend helpers (Repo + core glue) used by api.gs, capture.gs and txedit.gs.
+ */
+var Svc = (function () {
+  var MAX_TEXT = 2000;
+
+  function text(v) { return String(v === null || v === undefined ? '' : v).slice(0, MAX_TEXT); }
+
+  function activeAccounts() { return Repo.all('Accounts').filter(function (a) { return a.active !== false; }); }
+
+  function accountById(id) { return Repo.findBy('Accounts', 'id', id); }
+
+  function categoriesById() {
+    var map = {};
+    Repo.all('Categories').forEach(function (c) { map[c.id] = c; });
+    return map;
+  }
+
+  function catCtx(settings) {
+    var cats = Repo.all('Categories').filter(function (c) { return c.active !== false; });
+    return {
+      settings: settings,
+      keywordRules: Repo.all('KeywordRules'),
+      merchantRules: Repo.all('MerchantRules'),
+      expenseCategoryIds: cats.filter(function (c) { return c.kind === 'expense'; }).map(function (c) { return c.id; }),
+      incomeCategoryIds: cats.filter(function (c) { return c.kind === 'income'; }).map(function (c) { return c.id; })
+    };
+  }
+
+  function templates() { return DianaTemplates.effective(Repo.all('ParserTemplates')); }
+
+  function parseCtx(settings) { return { accounts: activeAccounts(), settings: settings, templates: templates() }; }
+
+  function fullText(input) { return [input.title, input.subtitle, input.body].join(' '); }
+
+  /** confirmed / needs_review from confidence (8.7), pending stays pending. */
+  function statusFor(confidence, opts) {
+    opts = opts || {};
+    if (opts.pending) return 'pending';
+    if (opts.conflict) return 'needs_review';
+    return confidence >= 0.7 ? 'confirmed' : 'needs_review';
+  }
+
+  function categorizeParse(result, input, settings) {
+    return DianaCategorize.categorize({
+      type: result.type_hint, direction: result.direction, amount: result.amount,
+      merchant_norm: DianaUtil.normalizeMerchant(result.merchant_raw),
+      text: fullText(input) + ' ' + (result.bank_category || '')
+    }, catCtx(settings));
+  }
+
+  function buildFromParse(result, input, rawId, occurredAt, now, settings) {
+    var cat = categorizeParse(result, input, settings);
+    return DianaTx.build({
+      id: Repo.newId('tx'), now: now, occurred_at: occurredAt,
+      account_id: result.account_id, direction: result.direction, type: cat.type || result.type_hint,
+      amount: result.amount, merchant_raw: result.merchant_raw,
+      category_id: cat.category_id, category_source: cat.category_source, confidence: cat.confidence,
+      status: statusFor(cat.confidence, { pending: result.status === 'pending', conflict: result.direction_conflict }),
+      source: 'notification', raw_ids: rawId
+    }, settings);
+  }
+
+  function insertTx(tx, actor) {
+    Repo.insert('Transactions', tx);
+    Repo.audit(actor || 'system', 'transaction', tx.id, 'create', null, tx);
+    return tx;
+  }
+
+  /** Update a transaction with an audit row. Returns the new object. */
+  function updateTx(id, patch, actor, action) {
+    var before = Repo.findBy('Transactions', 'id', id);
+    if (!before) throw Repo.userError('not_found');
+    patch.updated_at = DianaUtil.nowIso();
+    var after = Repo.update('Transactions', id, patch);
+    Repo.audit(actor || 'system', 'transaction', id, action || 'update', before, after);
+    return after;
+  }
+
+  function appendRaw(tx, rawId) {
+    var ids = DianaUtil.splitList(tx.raw_ids);
+    if (rawId && ids.indexOf(rawId) < 0) ids.push(rawId);
+    return ids.join(',');
+  }
+
+  var INTERNAL = { type: 'transfer_internal', category_id: 'transfer_internal', category_source: 'default', confidence: 1 };
+  function internalPatch(extra) {
+    var p = {};
+    for (var k in INTERNAL) p[k] = INTERNAL[k];
+    for (var j in extra) p[j] = extra[j];
+    return p;
+  }
+
+  /**
+   * Own money moved from one account to another without an `in` notice (8.6, top-ups):
+   * the `out` becomes transfer_internal and a linked `in` is added on the target account.
+   * feeTx (optional): the fee notice that revealed it, linked to the out so it isn't reused.
+   */
+  function makeTopup(outTx, toAccountId, opts) {
+    opts = opts || {};
+    var settings = Repo.settings();
+    var from = accountById(outTx.account_id);
+    var inTx = DianaTx.build({
+      id: Repo.newId('tx'), now: DianaUtil.nowIso(), occurred_at: outTx.occurred_at,
+      account_id: toAccountId, direction: 'in', type: 'transfer_internal', amount: outTx.amount,
+      merchant_raw: 'Top-up from ' + (from ? from.name : outTx.account_id),
+      category_id: 'transfer_internal', category_source: 'default', confidence: 1, status: 'confirmed',
+      source: opts.source || 'notification', raw_ids: opts.rawId || '', linked_id: outTx.id,
+      note: opts.note || ''
+    }, settings);
+    insertTx(inTx, opts.actor);
+    var out = updateTx(outTx.id, internalPatch({ status: 'confirmed', linked_id: inTx.id }), opts.actor, 'topup_pair');
+    if (opts.feeTx) updateTx(opts.feeTx.id, { linked_id: outTx.id }, opts.actor, 'topup_fee_link');
+    return { out: out, in: inTx };
+  }
+
+  /** 8.6 pair: both transfer_internal and linked; the difference (if any) becomes a Bank Fees tx. */
+  function pairTransfer(tx, other, fee, actor) {
+    var a = updateTx(tx.id, internalPatch({ status: tx.status === 'pending' ? 'pending' : 'confirmed', linked_id: other.id }), actor, 'transfer_pair');
+    var b = updateTx(other.id, internalPatch({ status: other.status === 'pending' ? 'pending' : 'confirmed', linked_id: tx.id }), actor, 'transfer_pair');
+    if (fee > 0) {
+      var out = tx.direction === 'out' ? a : b;
+      insertTx(DianaTx.build({
+        id: Repo.newId('tx'), now: DianaUtil.nowIso(), occurred_at: out.occurred_at, account_id: out.account_id,
+        direction: 'out', type: 'fee', amount: fee, merchant_raw: 'Transfer fee', category_id: 'biaya_bank',
+        category_source: 'default', confidence: 0.9, status: 'confirmed', source: out.source, linked_id: out.id
+      }, Repo.settings()), actor);
+    }
+    return { a: a, b: b };
+  }
+
+  /** Remember a user's category for a merchant (MerchantRules, 6.5). Generic texts are never remembered. */
+  function rememberMerchant(norm, categoryId, accountHint) {
+    if (DianaCategorize.isGenericMerchant(norm)) return null;
+    var now = DianaUtil.nowIso();
+    var existing = Repo.findBy('MerchantRules', 'merchant_norm', norm);
+    if (existing) {
+      var after = Repo.update('MerchantRules', norm, { category_id: categoryId, last_used_at: now }, 'merchant_norm');
+      Repo.audit('user', 'merchant_rule', norm, 'update', existing, after);
+      return after;
+    }
+    var row = { merchant_norm: norm, category_id: categoryId, account_hint: accountHint || '', created_from: 'user', hits: 0, last_used_at: now };
+    Repo.insert('MerchantRules', row);
+    Repo.audit('user', 'merchant_rule', norm, 'create', null, row);
+    return row;
+  }
+
+  function slimTx(t) {
+    return {
+      id: t.id, occurred_at: t.occurred_at, period_id: t.period_id, account_id: t.account_id,
+      direction: t.direction, type: t.type, amount: t.amount, merchant_raw: t.merchant_raw,
+      category_id: t.category_id, category_source: t.category_source, confidence: t.confidence,
+      status: t.status, source: t.source, note: t.note, raw_ids: t.raw_ids, linked_id: t.linked_id,
+      split_parent_id: t.split_parent_id, is_large_oneoff: t.is_large_oneoff, exclude_from_avg: t.exclude_from_avg
+    };
+  }
+
+  function slimRaw(r) {
+    return {
+      id: r.id, received_at: r.received_at, source_app: r.source_app, title: r.title, subtitle: r.subtitle,
+      body: r.body, parse_status: r.parse_status, parse_result: r.parse_result_json,
+      transaction_id: r.transaction_id, parser_version: r.parser_version
+    };
+  }
+
+  return {
+    text: text, activeAccounts: activeAccounts, accountById: accountById, categoriesById: categoriesById,
+    catCtx: catCtx, templates: templates, parseCtx: parseCtx, fullText: fullText, statusFor: statusFor,
+    categorizeParse: categorizeParse, buildFromParse: buildFromParse, insertTx: insertTx, updateTx: updateTx,
+    appendRaw: appendRaw, internalPatch: internalPatch, makeTopup: makeTopup, pairTransfer: pairTransfer,
+    rememberMerchant: rememberMerchant, slimTx: slimTx, slimRaw: slimRaw
+  };
+})();

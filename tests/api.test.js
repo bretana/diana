@@ -13,7 +13,9 @@ function fresh(props) {
   return Object.assign(gas, { key, call });
 }
 
-const at = (min) => new Date(Date.UTC(2026, 11, 20, 2, 0, 0) + min * 60000).toISOString().replace('Z', '+00:00');
+// relative to the real clock: pending/context timeouts are measured against "now"
+const T0 = Math.floor(Date.now() / 60000) * 60000 - 2 * 60000;
+const at = (min) => new Date(T0 + min * 60000).toISOString().replace('Z', '+00:00');
 
 test('setup membuat semua tab & API key >= 32 karakter', () => {
   const gas = fresh();
@@ -264,4 +266,214 @@ test('capture: lock busy -> notification saved as queued, processed by the next 
   const byId = Object.fromEntries(raws.map(r => [r.source_app, r.parse_status]));
   assert.deepEqual(byId, { myBCA: 'parsed', mBCA: 'duplicate', Kredivo: 'parsed' });
   assert.equal(gas.call('tx.list', {}).data.total, 2); // Rp25.000 once + Kredivo
+});
+
+// ---------------------------------------------------------------- Phase 1 (PRD 8.3–8.7, 18.2)
+const txs = gas => gas.call('tx.list', {}).data.items;
+const cap = (gas, min, n, extra) => gas.call('capture', Object.assign({ received_at: at(min) }, n, extra || {}));
+
+test('F4 + F5: top-up BCA -> GoPay is an internal transfer pair, not spending', () => {
+  const gas = fresh();
+  cap(gas, 0, F.F4);
+  cap(gas, 1, F.F5);
+  const items = txs(gas);
+  assert.equal(items.length, 2);
+  assert.ok(items.every(t => t.type === 'transfer_internal' && t.status === 'confirmed'));
+  const out = items.find(t => t.direction === 'out'), inn = items.find(t => t.direction === 'in');
+  assert.equal(out.linked_id, inn.id);
+  assert.equal(inn.linked_id, out.id);
+  assert.equal(gas.call('bootstrap', { fresh: true }).data.summary.out, 0);
+});
+
+test('8.6: in = out - fee -> pair + Bank Fees transaction', () => {
+  const gas = fresh();
+  cap(gas, 0, { source_app: 'Jago', title: 'Transfer berhasil', body: 'Transfer Rp100.000 ke GoPay berhasil' });
+  cap(gas, 1, { source_app: 'GoPay', title: 'Saldo masuk', body: 'Dana masuk Rp97.500 dari Jago' });
+  const items = txs(gas);
+  const fee = items.find(t => t.type === 'fee');
+  assert.equal(fee.amount, 2500);
+  assert.equal(fee.category_id, 'biaya_bank');
+  assert.equal(items.filter(t => t.type === 'transfer_internal').length, 2);
+});
+
+test('F6 + F7: context first, account tx later -> one tx, Food & Drinks, merchant Warung Bu Sri', () => {
+  const gas = fresh();
+  assert.equal(cap(gas, 0, F.F6).data.parse_status, 'context_only');
+  cap(gas, 1, F.F7);
+  const items = txs(gas);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].category_id, 'makan');
+  assert.equal(items[0].merchant_raw, 'Warung Bu Sri');
+  assert.equal(items[0].status, 'confirmed');
+  assert.equal(items[0].raw_ids.split(',').length, 2);
+});
+
+test('8.3: account tx first, context later -> enriched', () => {
+  const gas = fresh();
+  cap(gas, 0, F.F7);
+  const r = cap(gas, 1, F.F6);
+  assert.equal(r.data.parse_status, 'context_only');
+  const t = txs(gas)[0];
+  assert.equal(r.data.transaction_id, t.id);
+  assert.equal(t.category_id, 'makan');
+  assert.equal(t.category_source, 'context');
+});
+
+test('8.3: context without a partner after 10 min -> account unknown, "paid with what?" card', () => {
+  const gas = fresh();
+  gas.call('capture', Object.assign({ received_at: new Date(Date.now() - 15 * 60000).toISOString() }, F.F6));
+  const rv = gas.call('review.list', {}).data;
+  assert.equal(rv.items.length, 1);
+  assert.equal(rv.items[0].kind, 'pay_with');
+  assert.equal(rv.items[0].tx.account_id, 'unknown');
+  const done = gas.call('tx.update', { id: rv.items[0].tx.id, account_id: 'gopay' }).data;
+  assert.equal(done.status, 'confirmed');
+});
+
+test('F10 + F11: pending -> confirmed, Transfers to People, needs review', () => {
+  const gas = fresh();
+  cap(gas, 0, F.F10);
+  assert.equal(txs(gas)[0].status, 'pending');
+  cap(gas, 5, F.F11);
+  const items = txs(gas);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].category_id, 'transfer_orang');
+  assert.equal(items[0].status, 'needs_review');
+  assert.equal(gas.call('review.list', {}).data.items[0].kind, 'transfer_person');
+});
+
+test('8.5: pending -> failed voids it; pending timeout -> "did it go through?"', () => {
+  const gas = fresh();
+  cap(gas, 0, F.F10);
+  cap(gas, 3, { source_app: 'Jago', title: 'Transfer gagal', body: 'Transfer Rp500.000 ke BUDI gagal' });
+  assert.equal(txs(gas).length, 0);
+  assert.equal(gas.call('tx.list', { status: 'void' }).data.total, 1);
+  const gas2 = fresh();
+  gas2.call('capture', Object.assign({ received_at: new Date(Date.now() - 45 * 60000).toISOString() }, F.F10));
+  const rv = gas2.call('review.list', {}).data.items;
+  assert.equal(rv[0].kind, 'pending_timeout');
+  assert.equal(gas2.call('tx.update', { id: rv[0].tx.id, status: 'confirmed' }).data.status, 'confirmed');
+});
+
+test('8.4: same app, different text, same amount within 3 min -> possible_duplicate; merge / keep both', () => {
+  const gas = fresh();
+  cap(gas, 0, F.F1);
+  cap(gas, 1, { source_app: 'myBCA', title: 'Transaksi Berhasil', body: 'Pembayaran QRIS Rp25.000 ke KOPI LAIN berhasil.' });
+  const dup = txs(gas).find(t => t.status === 'possible_duplicate');
+  assert.ok(dup && dup.linked_id);
+  const card = gas.call('review.list', {}).data.items.find(i => i.kind === 'duplicate');
+  assert.equal(card.linked.id, dup.linked_id);
+  gas.call('tx.merge', { id: dup.id });
+  assert.equal(txs(gas).length, 1);
+  assert.equal(txs(gas)[0].raw_ids.split(',').length, 2);
+  gas.call('tx.unmerge', { id: dup.id });
+  assert.equal(txs(gas).length, 2);
+  assert.equal(txs(gas).find(t => t.id === dup.linked_id).raw_ids.split(',').length, 1);
+});
+
+test('F8, F9 ignored; F12 salary; F13 Kredivo expense; F14 bill payment internal; F15 refund', () => {
+  const gas = fresh();
+  gas.call('settings.update', { values: { salary_min_amount: '5000000' } });
+  assert.equal(cap(gas, 0, F.F8).data.parse_status, 'ignored');
+  assert.equal(cap(gas, 1, F.F9).data.parse_status, 'ignored');
+  cap(gas, 2, F.F12); cap(gas, 20, F.F13); cap(gas, 40, F.F14); cap(gas, 60, F.F15);
+  const by = Object.fromEntries(txs(gas).map(t => [t.amount + ':' + t.account_id, t]));
+  assert.equal(by['8500000:bca'].category_id, 'gaji');
+  assert.equal(by['3000000:kredivo'].type, 'expense');
+  assert.equal(by['1050000:bca'].type, 'transfer_internal');
+  assert.equal(by['45000:dana'].type, 'refund');
+});
+
+test('category layers: merchant rule (remembered from Review) beats keywords; generic merchants never remembered', () => {
+  const gas = fresh();
+  cap(gas, 0, F.F1);
+  const t = txs(gas)[0];
+  const up = gas.call('tx.update', { id: t.id, category_id: 'makan' }).data;
+  assert.equal(up.status, 'confirmed');
+  assert.equal(gas.call('rule.list', {}).data.merchant[0].merchant_norm, 'KOPI SEJAHTERA');
+  cap(gas, 120, F.F3);
+  const again = txs(gas).find(x => x.id !== t.id);
+  assert.equal(again.category_id, 'makan');
+  assert.equal(again.category_source, 'merchant_rule');
+  assert.equal(again.confidence, 0.95);
+  const pay = cap(gas, 200, { source_app: 'myBCA', title: 'Financial Diary', body: 'You spent IDR 50,000.00 at Payment.' });
+  gas.call('tx.update', { id: pay.data.transaction_id, category_id: 'lain' });
+  assert.equal(gas.call('rule.list', {}).data.merchant.length, 1);
+});
+
+test('real BCA/OVO texts: templates, cross-app merge, top-up via the OVO fee notice', () => {
+  const gas = fresh();
+  gas.call('account.upsert', { accounts: [{ id: 'ovo', opening_balance: 0, opening_date: at(-60) }] });
+  const my = cap(gas, 0, { source_app: 'myBCA', title: 'Financial Diary', body: 'You spent IDR 10,000.00 at Payment.' });
+  assert.equal(my.data.parse_status, 'parsed');
+  const m = cap(gas, 0, { source_app: 'mBCA', title: 'Financial Diary', body: 'Financial Diary: Pengeluaran sebesar IDR 10,000.00 di kategori Pembayaran.' });
+  assert.equal(m.data.parse_status, 'duplicate');
+  cap(gas, 0, { source_app: 'OVO', title: 'OVO', body: 'Rp1.000 telah dipotong dari OVO Cash untuk biaya top up dari Bank BCA' });
+  const items = txs(gas);
+  const bca = items.find(t => t.account_id === 'bca'), ovoIn = items.find(t => t.account_id === 'ovo' && t.direction === 'in');
+  const fee = items.find(t => t.type === 'fee');
+  assert.equal(bca.type, 'transfer_internal');
+  assert.equal(ovoIn.amount, 10000);
+  assert.equal(bca.linked_id, ovoIn.id);
+  assert.equal(fee.amount, 1000);
+  assert.equal(fee.category_id, 'biaya_bank');
+  const boot = gas.call('bootstrap', { fresh: true }).data;
+  assert.equal(boot.summary.out, 1000); // only the fee is spending
+  assert.equal(boot.accounts.find(a => a.id === 'ovo').balance, 9000);
+  // Rp50 "Account Transfer" -> Transfers to People
+  const p = cap(gas, 30, { source_app: 'myBCA', title: 'Financial Diary', body: 'You spent IDR 50.00 at Account Transfer.' });
+  const small = txs(gas).find(t => t.id === p.data.transaction_id);
+  assert.equal(small.amount, 50);
+  assert.equal(small.category_id, 'transfer_orang');
+});
+
+test('fee notice before the bank notice; Review "top-up to my account" without any notice', () => {
+  const gas = fresh();
+  cap(gas, 0, { source_app: 'OVO', title: 'OVO', body: 'Rp1.000 telah dipotong dari OVO Cash untuk biaya top up dari Bank BCA' });
+  cap(gas, 0, { source_app: 'mBCA', title: 'Financial Diary', body: 'Financial Diary: Pengeluaran sebesar IDR 20,000.00 di kategori Pembayaran.' });
+  assert.equal(txs(gas).find(t => t.account_id === 'bca').type, 'transfer_internal');
+  const lone = cap(gas, 60, { source_app: 'mBCA', title: 'Financial Diary', body: 'Financial Diary: Pengeluaran sebesar IDR 50,000.00 di kategori Pembayaran.' });
+  gas.call('tx.update', { id: lone.data.transaction_id, to_account_id: 'ovo' });
+  const t = txs(gas).find(x => x.id === lone.data.transaction_id);
+  assert.equal(t.type, 'transfer_internal');
+  assert.equal(txs(gas).filter(x => x.account_id === 'ovo' && x.direction === 'in').length, 2);
+});
+
+test('split, void, link refund, tx.get history', () => {
+  const gas = fresh();
+  const t = gas.call('tx.create', { amount: 100000, category_id: 'makan', account_id: 'cash' }).data;
+  assert.equal(gas.call('tx.split', { id: t.id, parts: [{ amount: 60000, category_id: 'makan' }, { amount: 30000, category_id: 'transport' }] }).error, 'split_sum_mismatch');
+  const parts = gas.call('tx.split', { id: t.id, parts: [{ amount: 70000, category_id: 'makan' }, { amount: '30rb', category_id: 'transport' }] }).data;
+  assert.equal(parts.length, 2);
+  assert.equal(txs(gas).length, 2);
+  const detail = gas.call('tx.get', { id: t.id }).data;
+  assert.equal(detail.parts.length, 2);
+  assert.ok(detail.history.some(h => h.action === 'split'));
+  gas.call('tx.void', { id: t.id });
+  assert.equal(txs(gas).length, 0);
+  const buy = gas.call('tx.create', { amount: 45000, category_id: 'belanja_pribadi', account_id: 'cash' }).data;
+  const back = gas.call('tx.create', { amount: 45000, direction: 'in', category_id: 'hadiah', account_id: 'cash' }).data;
+  gas.call('tx.link', { id: back.id, linked_id: buy.id, as: 'refund' });
+  assert.equal(gas.call('bootstrap', { fresh: true }).data.summary.out, 0);
+});
+
+test('Parser Lab: template upsert/test, rules, reparse failed raws', () => {
+  const gas = fresh();
+  const raw = cap(gas, 0, { source_app: 'Krom', title: 'Krom', body: 'Kamu bayar IDR 12.000 ke WARUNG' }); // generic parses this
+  assert.equal(raw.data.parse_status, 'parsed');
+  const failed = cap(gas, 1, { source_app: 'Jago', title: 'Jago', body: 'Saldo kamu berkurang Rp15.000 untuk NETFLIX' });
+  assert.equal(failed.data.parse_status, 'failed');
+  const tpl = { source_app: 'Jago', name: 'Jago berkurang', match_regex: 'berkurang Rp([0-9.]+) untuk (.+)$', field_map_json: { amount: 1, merchant: 2 }, direction: 'out' };
+  assert.equal(gas.call('template.upsert', Object.assign({}, tpl, { match_regex: '(' })).error, 'invalid_regex');
+  const test1 = gas.call('template.test', tpl).data;
+  assert.equal(test1.matched, 1);
+  gas.call('template.upsert', tpl);
+  assert.ok(gas.call('template.list', {}).data.some(t => t.builtin));
+  const rp = gas.call('raw.reparse', {}).data;
+  assert.equal(rp.items[0].after, 'parsed');
+  assert.equal(txs(gas).find(t => t.account_id === 'jago').merchant_raw, 'NETFLIX');
+  gas.call('rule.upsert', { kind: 'keyword', keyword: 'netflix', category_id: 'hiburan', match: 'word' });
+  assert.ok(gas.call('rule.list', {}).data.keyword.some(k => k.keyword === 'NETFLIX'));
+  assert.equal(gas.call('rule.delete', { kind: 'keyword', key: 'NETFLIX' }).ok, true);
+  assert.equal(gas.call('rule.delete', { kind: 'keyword', key: 'NETFLIX' }).error, 'not_found');
 });
