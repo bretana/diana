@@ -65,8 +65,9 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   texts myBCA "You spent IDR 11,000.00 at Shopping.", mBCA "… di kategori Belanja.", GoPay "Top up Rp10.000 via BCA
   Mobile banking udah masuk." The generic parser read GoPay as `out`; fixed with template `tpl_gopay_topup_in`
   (Web App Version 7) and the row re-parsed: BCA 11,000 ↔ GoPay 10,000 transfer pair + Rp1,000 Bank Fees ✅.
-  Open: owner reported the Review screen "can't review" — server review.list is fine (1 item, ~3 s); waiting for a
-  screenshot / description from the owner.
+  Second real top-up (22 Dec 01:01) handled automatically on Version 7: pair + fee, nothing to review ✅. The earlier
+  "can't review" report was the empty inbox ("Nothing to review") after the only card was fixed — not a bug.
+  Waiting for the owner's "Phase 1 passed".
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's
