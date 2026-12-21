@@ -36,6 +36,10 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   body=Body} → Run Diana Capture. On this iOS version an automation is a shortcut whose first action is a trigger
   (Automation category); duplicate an existing "Diana <app>" to add more apps.
   Mirroring cannot open a variable's property menu (Title/Body); the owner taps that on the phone.
+- Cross-app merge live (Web App Version 4, 2026-12-21): a notification matching a transaction from a DIFFERENT app
+  of the same account (same direction + amount, ≤3 min) is linked to it (raw `duplicate`, raw_ids appended) instead
+  of doubling. Reason: BCA "Financial Diary" arrives in both myBCA and mBCA. Owner confirmed "IDR 50.00" = Rp50
+  (BCA writes decimals with "."). Before the fix, one Rp50 transfer (21 Dec 21:39) was recorded twice.
 - Not yet: Phase 0 acceptance on the real iPhone (real notifications from ≥3 apps reach Raw Inbox).
 - Driving the iPhone via iPhone Mirroring: the Shortcuts editor cannot be scrolled (wheel ignored, drags reorder
   actions); work top-down and let the owner do steps far down a long shortcut. The owner taps iOS permission prompts.
