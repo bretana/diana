@@ -322,7 +322,8 @@ test('8.3: account tx first, context later -> enriched', () => {
 test('8.3: context without a partner after 10 min -> account unknown, "paid with what?" card', () => {
   const gas = fresh();
   gas.call('capture', Object.assign({ received_at: new Date(Date.now() - 15 * 60000).toISOString() }, F.F6));
-  const rv = gas.call('review.list', {}).data;
+  assert.equal(gas.call('review.list', {}).data.items.length, 0); // read-only: nothing swept yet
+  const rv = gas.call('review.sweep', {}).data;
   assert.equal(rv.items.length, 1);
   assert.equal(rv.items[0].kind, 'pay_with');
   assert.equal(rv.items[0].tx.account_id, 'unknown');
@@ -350,7 +351,7 @@ test('8.5: pending -> failed voids it; pending timeout -> "did it go through?"',
   assert.equal(gas.call('tx.list', { status: 'void' }).data.total, 1);
   const gas2 = fresh();
   gas2.call('capture', Object.assign({ received_at: new Date(Date.now() - 45 * 60000).toISOString() }, F.F10));
-  const rv = gas2.call('review.list', {}).data.items;
+  const rv = gas2.call('review.sweep', {}).data.items;
   assert.equal(rv[0].kind, 'pending_timeout');
   assert.equal(gas2.call('tx.update', { id: rv[0].tx.id, status: 'confirmed' }).data.status, 'confirmed');
 });
@@ -587,4 +588,30 @@ test('speed: read requests use the table cache; writes invalidate it; fresh bypa
   gas.call('tx.create', { amount: 20000, direction: 'out', account_id: 'cash', category_id: 'makan', merchant: 'B' });
   const items = gas.call('tx.list', {}).data.items;
   assert.deepEqual(items.map(t => t.merchant_raw), ['B']);
+});
+
+test('speed: a write against a stale cached row re-reads the sheet and never overwrites a manual edit', () => {
+  const gas = fresh();
+  const a = gas.call('tx.create', { amount: 10000, direction: 'out', account_id: 'cash', category_id: 'makan', merchant: 'A' }).data;
+  gas.call('tx.list', {}); // cache filled
+  // manual edit in the spreadsheet: note changed
+  const sh = gas.ss.getSheetByName('Transactions');
+  const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  sh.getRange(2, h.indexOf('note') + 1, 1, 1).setValues([['typed in the sheet']]);
+  // Diana edits the category through the app: must keep the manual note and hit the right row
+  gas.call('tx.update', { id: a.id, category_id: 'transport', remember_merchant: false });
+  const t = gas.call('tx.get', { id: a.id, fresh: true }).data.tx;
+  assert.equal(t.category_id, 'transport');
+  assert.equal(t.note, 'typed in the sheet');
+});
+
+test('speed: rows shifted by a manual delete -> the write still lands on the right transaction', () => {
+  const gas = fresh();
+  const mk = (m) => gas.call('tx.create', { amount: 10000, direction: 'out', account_id: 'cash', category_id: 'makan', merchant: m }).data;
+  mk('FIRST'); const b = mk('SECOND');
+  gas.call('tx.list', {}); // cache filled: SECOND is on row 3
+  gas.ss.getSheetByName('Transactions').deleteRow(2); // owner deletes FIRST by hand: SECOND moves to row 2
+  gas.call('tx.update', { id: b.id, note: 'hello' });
+  const items = gas.call('tx.list', { fresh: true }).data.items;
+  assert.deepEqual(items.map(t => [t.merchant_raw, t.note]), [['SECOND', 'hello']]);
 });

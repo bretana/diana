@@ -84,7 +84,14 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   IndexedDB → server, prefetch of Budget/Transactions/Review after Home, bootstrap starts during PIN entry, detail
   sheet opens instantly, optimistic add). Design system v2 in `pwa/css/app.css`: monochrome "ink & ivory" (owner: no green, "elegant"),
   accent = ink #141414 (ivory in dark mode), spending in normal text, income slate blue, ochre 80% / brick over; Home leads with "Left to spend"
-  + per-day amount; Transactions has one Filter sheet. SW v9. Server side is Web App Version 9.
+  + per-day amount; Transactions has one Filter sheet.
+- **Lock-queue fix (Version 10, 2026-12-22)**: the owner still saw "took too long" (25 s timeout). Executions showed a
+  staircase (6.8 → 10 → 15 → 20 → 26 → 28.8 s): requests queued on the script lock because `review.list` was a write
+  route (it swept first) and was prefetched after every refresh, and writes read every sheet (~3–4 s each).
+  Now: `review.list` is read-only, `review.sweep` (write) runs when Review is opened (≤ every 5 min) and in
+  every capture/digest; writes also use the table cache, and `Repo.updateRow/verified` re-reads the single row before
+  writing (reloads the table if it differs, so manual edits / shifted rows are safe); the PWA reuses answers < 20 s
+  old, prefetches each key at most once a minute, and after an edit only Home + the current screen re-fetch. SW v10.
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's

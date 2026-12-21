@@ -64,9 +64,9 @@ var Repo = (function () {
     } catch (e) { /* too big or quota: just read the sheet next time */ }
   }
 
-  function tcDrop(table) {
+  function tcDrop(table, keepLocal) {
     delete tcData_[table];
-    delete cache_[table];
+    if (!keepLocal) delete cache_[table];
     try {
       tc().remove(TC_PREFIX + table + ':n');
       tc().put(TC_PREFIX + 'ver', String(Date.now()) + Math.random(), TC_TTL);
@@ -158,11 +158,15 @@ var Repo = (function () {
   /** Semua baris (objek bertipe). Di-cache selama satu request (+ table cache for read-only requests). */
   function all(table) {
     if (cache_[table]) return cache_[table];
-    var h, values = null;
+    var h, values = null, fromCache = true;
     if (useTableCache_) {
       tcWarm();
       var hit = tcData_[table];
-      if (hit && hit.length) { h = hit[0]; values = hit.slice(1); headers_[table] = h; }
+      if (hit && hit.length) {
+        h = hit[0]; values = hit.slice(1);
+        var complete = !DianaSchema.tables[table] || DianaSchema.columnNames(table).every(function (c) { return h.indexOf(c) >= 0; });
+        if (complete) headers_[table] = h; // otherwise header() reads (and migrates) the sheet before any write
+      }
     }
     if (!values) {
       var sh = sheet(table);
@@ -171,11 +175,16 @@ var Repo = (function () {
       values = last >= 2 ? sh.getRange(2, 1, last - 1, h.length).getValues() : [];
       values = values.map(function (r) { return r.map(function (v) { return Object.prototype.toString.call(v) === '[object Date]' ? DianaUtil.toIso(v) : v; }); });
       tcPut(table, [h].concat(values));
+      fromCache = false;
     }
     var out = [];
     for (var i = 0; i < values.length; i++) {
       if (values[i].join('') === '') continue;
-      out.push(rowToObj(table, h, values[i], i + 2));
+      var o = rowToObj(table, h, values[i], i + 2);
+      // hidden (not serialised): the raw cells this object was built from, to verify the row before writing
+      Object.defineProperty(o, '_raw', { value: values[i] });
+      Object.defineProperty(o, '_cached', { value: fromCache });
+      out.push(o);
     }
     cache_[table] = out;
     return out;
@@ -207,22 +216,65 @@ var Repo = (function () {
     return null;
   }
 
+  function cell(v) {
+    if (v === null || v === undefined) return '';
+    return Object.prototype.toString.call(v) === '[object Date]' ? DianaUtil.toIso(v) : String(v);
+  }
+  function sameRow(a, b) {
+    var n = Math.max(a.length, b.length);
+    for (var i = 0; i < n; i++) if (cell(a[i]) !== cell(b[i])) return false;
+    return true;
+  }
+
+  /**
+   * Writes may use cached rows (fast), so before touching a row we re-read just that row (~0.2 s).
+   * If it differs (manual edit in the spreadsheet, rows moved), reload the table from the sheet and
+   * find the same record again by its key, so a write never lands on the wrong row or undoes an edit.
+   */
+  function verified(table, current, keyField) {
+    if (!current || !current._cached || !current._raw) return current;
+    var raw = current._raw;
+    var live = sheet(table).getRange(current._row, 1, 1, Math.max(1, raw.length)).getValues()[0];
+    if (sameRow(live, raw)) return current;
+    var saved = useTableCache_;
+    useTableCache_ = false;
+    tcDrop(table);
+    delete headers_[table];
+    var rows;
+    try { rows = all(table); } finally { useTableCache_ = saved; }
+    var key = keyField || (current.id !== undefined ? 'id' : null);
+    var hit = null;
+    if (key && current[key] !== undefined && current[key] !== '') hit = rows.filter(function (r) { return r[key] === current[key]; })[0] || null;
+    if (!hit) hit = rows.filter(function (r) { return sameRow(r._raw, raw); })[0] || null;
+    if (!hit) throw userError('not_found');
+    return hit;
+  }
+
   /** Perbarui baris dengan field kunci (default 'id'). Kembalikan objek baru. */
   function update(table, keyValue, patch, keyField) {
     keyField = keyField || 'id';
     var current = findBy(table, keyField, keyValue);
     if (!current) throw userError('not_found');
-    return updateRow(table, current, patch);
+    return updateRow(table, current, patch, keyField);
   }
 
   /** Patch a row object previously read with all() (uses its _row; for tables without an id). */
-  function updateRow(table, current, patch) {
+  function updateRow(table, current, patch, keyField) {
+    current = verified(table, current, keyField);
     var next = {};
     for (var k in current) next[k] = current[k];
     for (var p in patch) next[p] = patch[p];
     var h = header(table);
-    sheet(table).getRange(current._row, 1, 1, h.length).setValues([objToRow(table, h, next)]);
-    tcDrop(table);
+    var cells = objToRow(table, h, next);
+    sheet(table).getRange(current._row, 1, 1, h.length).setValues([cells]);
+    // keep this request's copy in step (no re-read of the whole table); other requests re-read it
+    var local = cache_[table];
+    tcDrop(table, true);
+    if (local) {
+      Object.defineProperty(next, '_raw', { value: cells });
+      Object.defineProperty(next, '_cached', { value: false });
+      for (var i = 0; i < local.length; i++) if (local[i]._row === current._row) { local[i] = next; break; }
+    }
     return next;
   }
 

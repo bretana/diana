@@ -3,6 +3,8 @@ import { esc, rp, fullDate } from '../format.js';
 import { $, catMap, accMap, catChips, changed, pickAccount, txDetail, toast, skeletonBlock } from '../ui.js';
 import { swr, fetchFresh } from '../data.js';
 
+let lastSweep = 0;
+
 /**
  * Review inbox (PRD 14.5): one card at a time, one tap per transaction.
  * Card kinds come from the server: category, duplicate, pending_timeout, pay_with, transfer_person.
@@ -24,6 +26,12 @@ export async function render(el, ctx, route) {
       if (freshOnly) { touched = false; apply(await fetchFresh('review.list', {})); }
       else await swr('review.list', {}, apply);
     } catch (e) { if (!items.length) box.innerHTML = `<div class="empty">${esc(errorText(e))}</div>`; }
+    // timed-out "processing" transfers and unmatched Gojek/Grab notices are swept by every capture;
+    // when the Review screen is opened, sweep once in the background (at most every 5 minutes)
+    if (!freshOnly && Date.now() - lastSweep > 300000) {
+      lastSweep = Date.now();
+      call('review.sweep').then((res) => { if (res.items.length !== items.length) apply(res); }).catch(() => {});
+    }
   }
 
   function paint() {

@@ -200,8 +200,14 @@ var TxEdit = (function () {
   }
 
   /** Review inbox (14.5). Runs the time-based sweep first (pending timeout, unmatched contexts). */
-  function reviewList() {
+  /** Pending timeouts / context waits are swept by every capture and the digest; this is the on-demand one. */
+  function reviewSweep() {
     Capture.sweep();
+    return reviewList();
+  }
+
+  /** Read-only (no lock), so it never queues behind captures. */
+  function reviewList() {
     var all = Repo.all('Transactions');
     var rawsById = {};
     Repo.all('RawNotifications').forEach(function (r) { rawsById[r.id] = r; });
@@ -349,7 +355,7 @@ var TxEdit = (function () {
 
   return {
     get: get, update: update, voidTx: voidTx, split: split, merge: merge, unmerge: unmerge, link: link,
-    reviewList: reviewList, ruleList: ruleList, ruleUpsert: ruleUpsert, ruleDelete: ruleDelete,
+    reviewList: reviewList, reviewSweep: reviewSweep, ruleList: ruleList, ruleUpsert: ruleUpsert, ruleDelete: ruleDelete,
     templateList: templateList, templateUpsert: templateUpsert, templateTest: templateTest, rawReparse: rawReparse
   };
 })();

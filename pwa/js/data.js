@@ -7,7 +7,11 @@ import { call } from './api.js';
 import { cacheGet, cacheSet } from './store.js';
 
 const mem = new Map();
+const fetchedAt = new Map(); // key -> ms of the last server answer (IndexedDB copies count as old)
 const inflight = new Map();
+const FRESH_MS = 20000;      // an answer this young is reused without asking the server again
+const PREFETCH_MS = 60000;   // prefetch a key at most once a minute
+const age = (k) => Date.now() - (fetchedAt.get(k) || 0);
 const keyOf = (action, data) => 'q:' + action + ':' + JSON.stringify(data || {});
 
 /** Last known result (memory only, synchronous). */
@@ -27,7 +31,7 @@ export function fetchFresh(action, data, { fresh = false } = {}) {
   const k = keyOf(action, data);
   if (!fresh && inflight.has(k)) return inflight.get(k);
   const p = call(action, fresh ? { ...data, fresh: true } : data)
-    .then((res) => { mem.set(k, res); cacheSet(k, res); return res; })
+    .then((res) => { mem.set(k, res); fetchedAt.set(k, Date.now()); cacheSet(k, res); return res; })
     .finally(() => inflight.delete(k));
   inflight.set(k, p);
   return p;
@@ -40,6 +44,7 @@ export function fetchFresh(action, data, { fresh = false } = {}) {
 export async function swr(action, data, onData, opts = {}) {
   const old = await cached(action, data);
   if (old) onData(old, { stale: true });
+  if (old && !opts.fresh && age(keyOf(action, data)) < FRESH_MS) return old; // just fetched: no extra request
   try {
     const res = await fetchFresh(action, data, opts);
     onData(res, { stale: false });
@@ -63,14 +68,14 @@ export function prefetch(boot) {
     ['tx.list', txQuery({ period_id: boot.period.id })]
   ];
   if (boot.summary?.needs_review) jobs.push(['review.list', {}]);
-  for (const [a, d] of jobs) fetchFresh(a, d).catch(() => { /* best effort */ });
+  for (const [a, d] of jobs) {
+    if (age(keyOf(a, d)) < PREFETCH_MS) continue;
+    fetchFresh(a, d).catch(() => { /* best effort */ });
+  }
 }
 
-/** After an edit: re-fetch every answer this session has shown (a handful), so screens repaint with fresh data. */
+/** After an edit: every answer is now old. The current screen re-fetches its own data when it repaints. */
 export function revalidate() {
-  const jobs = [...mem.keys()].map((k) => {
-    const m = k.match(/^q:([^:]+):(.*)$/);
-    return fetchFresh(m[1], JSON.parse(m[2])).catch(() => null);
-  });
-  return Promise.all(jobs);
+  fetchedAt.clear();
+  return Promise.resolve();
 }

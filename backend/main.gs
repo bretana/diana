@@ -39,8 +39,8 @@ function doPost(e) {
       try { data = JSON.parse(data); } catch (e2) { data = null; }
     }
     if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
-    // read-only requests are served from the table cache; Refresh (fresh:true) and every write read the sheet
-    Repo.setTableCache(!route.write && !data.fresh);
+    // every request uses the table cache (writes verify each row before changing it); Refresh (fresh:true) bypasses it
+    Repo.setTableCache(!data.fresh);
     var result = route.write ? withLock_(function () { return route.fn(data); }, route.onBusy && function () {
       Repo.logError(action, new Error('lock_busy: saved as queued'));
       return route.onBusy(data);
@@ -67,7 +67,8 @@ var ROUTES_ = {
   'tx.merge': { write: true, fn: function (d) { return TxEdit.merge(d); } },
   'tx.unmerge': { write: true, fn: function (d) { return TxEdit.unmerge(d); } },
   'tx.link': { write: true, fn: function (d) { return TxEdit.link(d); } },
-  'review.list': { write: true, fn: function () { return TxEdit.reviewList(); } },
+  'review.list': { fn: function () { return TxEdit.reviewList(); } },
+  'review.sweep': { write: true, fn: function () { return TxEdit.reviewSweep(); } },
   'rule.list': { fn: function () { return TxEdit.ruleList(); } },
   'rule.upsert': { write: true, fn: function (d) { return TxEdit.ruleUpsert(d); } },
   'rule.delete': { write: true, fn: function (d) { return TxEdit.ruleDelete(d); } },
