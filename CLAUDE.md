@@ -27,7 +27,13 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
 - Frequent `doPost` executions are Telegram re-sending updates (Apps Script answers 302, not 200); they are
   deduped by `update_id` and create no duplicate rows. Expected, not a bug.
 - Part C DONE (2026-12-21): PWA installed on the owner's iPhone, wizard filled, a manual entry reached the sheet.
-- Not yet: iOS Shortcuts (part D, `docs/shortcuts-guide.md`) and Phase 0 acceptance on the real iPhone.
+- Part D in progress (2026-12-21): **Diana Capture** shortcut built and verified end to end (a test
+  shortcut sent myBCA "Test" → RawNotifications row, parse_status `parsed`). Web App is now Version 3
+  (`doPost` accepts `data` as a JSON string, because Shortcuts sends a Dictionary variable in a Text field as text).
+  The test created a Rp1,000 test transaction the owner may void.
+- Not yet: the per-app Notification automations (part D step 2) and Phase 0 acceptance on the real iPhone.
+- Driving the iPhone via iPhone Mirroring: the Shortcuts editor cannot be scrolled (wheel ignored, drags reorder
+  actions); work top-down and let the owner do steps far down a long shortcut. The owner taps iOS permission prompts.
 - Do not start Phase 1 before Phase 0 acceptance passes and the owner confirms.
 
 ## Next steps

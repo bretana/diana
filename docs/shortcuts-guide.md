@@ -40,7 +40,9 @@ Tambahkan aksi berikut, berurutan:
   - Request Body: **JSON**, tambah 3 field:
     - `key` · Text · *API key kamu*
     - `action` · Text · `capture`
-    - `data` · Dictionary · pilih variabel *Dictionary* hasil langkah 4
+    - `data` · **Text** · ketuk nilainya → pilih variabel *Dictionary* (hasil langkah 4) dari bar variabel.
+      Jangan pakai tipe Dictionary: itu membuat variabel jadi *key* dengan nilai kosong. Backend menerima
+      `data` berupa objek maupun string JSON.
 
 > PRD menulis header `text/plain`. Di sini dipakai Request Body **JSON** karena Shortcuts yang
 > mengurus escaping tanda kutip/baris baru di isi notifikasi. Backend menerima keduanya. Shortcuts
