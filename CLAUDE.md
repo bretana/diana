@@ -17,7 +17,8 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
 - `docs/setup-guide.md` and `docs/shortcuts-guide.md` are still in Indonesian.
 
 ## Status
-- **Phase 0 (foundation & capture): code done and deployed to GitHub Pages.**
+- **Phase 0 (foundation & capture): ACCEPTED by the owner on 2026-12-21.** Phase 1 may start (needs the PRD's
+  Phase 1 section from the owner).
 - **Parts A (Apps Script) & E (Telegram) of `docs/setup-guide.md` are DONE**: "Diana" spreadsheet created,
   `dist/Code.gs` deployed, `setup()`/`showApiKey()` run, Web App deployed (Execute as Me / Anyone) and
   Script Properties (`API_KEY`, `SPREADSHEET_ID`, `WEBAPP_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`)
@@ -43,15 +44,15 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   the other captures (BCA + OVO top-up) failed with `busy` after 10 s and were LOST. Now a capture waits 25 s, and if
   the lock is still busy it is saved as `queued` (logged as `lock_busy` in Errors) and processed by the next capture.
   Root cause of the hang is unknown; watch Errors for `lock_busy` and Executions for long-running doPost.
-- Phase 0 acceptance: ≥3 apps ✅ (myBCA, mBCA, OVO top-up fee notice), manual entry ✅, Telegram ✅, no secrets ✅
-  (checked repo + history). Still open: owner's PIN test, then owner confirms.
+- Phase 0 acceptance PASSED (2026-12-21): ≥3 apps ✅ (myBCA, mBCA, OVO top-up fee notice), manual entry ✅,
+  Telegram ✅, no secrets ✅ (repo + history checked), PIN lock/lockout/relock ✅ (owner tested on iPhone).
 - Real notification texts seen (for Phase 1 templates): BCA "Financial Diary" in both apps — myBCA "You spent IDR
   50,000.00 at Payment." (generic parser fails: no direction word), mBCA "Financial Diary: Pengeluaran sebesar IDR
   50,000.00 di kategori Pembayaran." OVO "Rp1.000 telah dipotong dari OVO Cash untuk biaya top up dari Bank BCA"
   (parsed as transfer_internal; should be a fee). OVO sent no notice for the top-up amount itself.
 - Driving the iPhone via iPhone Mirroring: the Shortcuts editor cannot be scrolled (wheel ignored, drags reorder
   actions); work top-down and let the owner do steps far down a long shortcut. The owner taps iOS permission prompts.
-- Do not start Phase 1 before Phase 0 acceptance passes and the owner confirms.
+- Phase 0 passed and confirmed; Phase 1 is next. Keep working phase by phase.
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's
