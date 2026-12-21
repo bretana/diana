@@ -53,6 +53,16 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
 - Driving the iPhone via iPhone Mirroring: the Shortcuts editor cannot be scrolled (wheel ignored, drags reorder
   actions); work top-down and let the owner do steps far down a long shortcut. The owner taps iOS permission prompts.
 - Phase 0 passed and confirmed; Phase 1 is next. Keep working phase by phase.
+- **Phase 1 (data correctness) built and deployed (Web App Version 6, 2026-12-22)**, waiting for the owner's acceptance on
+  the iPhone. Backend: `core/templates.js` (built-in templates ONLY from real texts: myBCA "You spent IDR … at …",
+  mBCA "Pengeluaran sebesar IDR … di kategori …", OVO "… biaya top up dari Bank X"), `core/match.js` (8.3–8.6),
+  `core/review.js`, `capture.gs`, `svc.gs`, `txedit.gs`. PWA: Review, editable detail, Parser Lab, Rules (SW v6).
+  Owner decisions: OVO top-up fee notice pairs the bank `out` as a transfer to OVO (+ fee = Bank Fees); without a
+  notice, Review offers "Top-up to my own account". Write lock waits 25 s + `queued` fallback (PRD said 10 s).
+- 21 Dec data fixed on 2026-12-22 with the new tools: the two failed myBCA notices re-parsed and merged; BCA Rp50,000
+  and Rp10,000 → transfers to OVO (OVO in rows added); OVO Rp1,000 → fee / Bank Fees; Rp50 → Transfers to People.
+- Phase 1 acceptance still to do on the iPhone: a BCA payment recorded once (mBCA + myBCA); a BCA → GoPay top-up
+  recorded as an internal transfer (GoPay's real top-up text is not known yet; may need a template from the Raw Inbox).
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's
