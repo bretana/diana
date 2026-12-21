@@ -22,8 +22,10 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   `dist/Code.gs` deployed, `setup()`/`showApiKey()` run, Web App deployed (Execute as Me / Anyone) and
   Script Properties (`API_KEY`, `SPREADSHEET_ID`, `WEBAPP_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`)
   set; Telegram webhook set and tested manually (`ngopi 25000` got a bot reply).
-- After the English switch the owner must re-paste `dist/Code.gs`, redeploy (Manage deployments → edit →
-  New version) and run `setup()` once so the existing sheet's names become English.
+- English switch is live on the backend (verified 2026-12-21): Apps Script holds the current `dist/Code.gs`,
+  Web App is at Version 2 (deployed 2026-12-20), `setup()` ran (sheet names are English), Errors tab empty.
+- Frequent `doPost` executions are Telegram re-sending updates (Apps Script answers 302, not 200); they are
+  deduped by `update_id` and create no duplicate rows. Expected, not a bug.
 - Not yet: install the PWA + Shortcuts on the real iPhone (parts C & D), and run acceptance on the real iPhone.
 - Do not start Phase 1 before Phase 0 acceptance passes and the owner confirms.
 
