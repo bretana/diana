@@ -496,3 +496,78 @@ test('real BCA -> GoPay top-up (22 Dec): BCA Rp11,000 out + GoPay Rp10,000 in ->
   assert.equal(fee.account_id, 'bca');
   assert.equal(gas.call('bootstrap', { fresh: true }).data.summary.out, 1000);
 });
+
+test('Phase 2: budget alert at 80% in the capture reply (iPhone notification), once; 100% later; digest skips delivered alerts', () => {
+  const gas = fresh();
+  gas.call('rule.upsert', { kind: 'keyword', keyword: 'SPBU', category_id: 'bensin' });
+  assert.equal(gas.call('budget.set', { category_id: 'bensin', limit: 100000 }).ok, true);
+  const mk = (amt) => gas.call('tx.create', { amount: amt, direction: 'out', account_id: 'cash', category_id: 'bensin', merchant: 'SPBU' });
+  assert.equal(mk(50000).notify, null);
+  const a80 = mk(30000).notify;
+  assert.match(a80, /80%: Rp80,000 of Rp100K\. Rp20,000 left for \d+ days?\./);
+  assert.equal(mk(5000).notify, null);                 // 85%: already alerted
+  assert.match(mk(20000).notify, /over budget by Rp5,000/); // 105%
+  const list = gas.call('budget.list', {}).data;
+  const row = list.rows.find(r => r.category_id === 'bensin');
+  assert.equal(row.used, 105000);
+  assert.equal(row.pct, 105);
+  assert.equal(list.budgeted_used, 105000);
+  assert.equal(list.rows[0].category_id, 'bensin');
+  // app-channel alerts are repeated once in the digest, then not again
+  const d1 = gas.call('digest', {}).notify;
+  assert.match(d1, /over budget/);
+  const d2 = gas.call('digest', {}).notify;
+  assert.ok(!d2 || !/over budget/.test(d2));
+  // bootstrap carries the home budgets
+  assert.equal(gas.call('bootstrap', { fresh: true }).data.budgets[0].category_id, 'bensin');
+});
+
+test('Phase 2: voiding brings usage under the threshold, so the alert can fire again', () => {
+  const gas = fresh();
+  gas.call('budget.set', { category_id: 'makan', limit: 100000 });
+  const t = gas.call('tx.create', { amount: 90000, direction: 'out', account_id: 'cash', category_id: 'makan', merchant: 'Warung' });
+  assert.match(t.notify, /90%/);
+  assert.equal(gas.call('tx.void', { id: t.data.id }).ok, true);
+  assert.equal(gas.ss.getSheetByName('AlertsSent').getLastRow(), 1);
+  assert.match(gas.call('tx.create', { amount: 85000, direction: 'out', account_id: 'cash', category_id: 'makan', merchant: 'Warung' }).notify, /85%/);
+});
+
+test('Phase 2: health lists the account apps; manual period start moves period_id', () => {
+  const gas = fresh();
+  cap(gas, 0, { source_app: 'myBCA', title: 'Financial Diary', body: 'You spent IDR 11,000.00 at Shopping.' });
+  const h = gas.call('health', {}).data;
+  const bca = h.apps.find(a => a.app === 'myBCA');
+  assert.equal(bca.n7, 1);
+  assert.equal(bca.status, 'green');
+  assert.ok(h.apps.find(a => a.app === 'Kredivo'));
+  const before = gas.call('bootstrap', { fresh: true }).data.period.id;
+  const start = new Date(T0 - 60 * 60000).toISOString();
+  const p = gas.call('period.start', { start_at: start }).data;
+  assert.notEqual(p.id, before);
+  assert.equal(txs(gas)[0].period_id, p.id);
+  gas.call('period.reset', { start_at: p.start_at });
+  assert.equal(gas.call('bootstrap', { fresh: true }).data.period.id, before);
+});
+
+test('Phase 2: an AlertsSent tab with the old header gets the new columns automatically', () => {
+  const gas = fresh();
+  const sh = gas.ss.getSheetByName('AlertsSent');
+  // simulate the old 4-column header
+  sh.getRange(1, 1, 1, 6).setValues([['period_id', 'category_id', 'threshold', 'sent_at', '', '']]);
+  gas.call('budget.set', { category_id: 'makan', limit: 100000 });
+  gas.call('tx.create', { amount: 90000, direction: 'out', account_id: 'cash', category_id: 'makan', merchant: 'Warung' });
+  assert.match(gas.call('digest', {}).notify, /90%/);
+  const d2 = gas.call('digest', {}).notify;
+  assert.ok(!d2 || !/90%/.test(d2));
+});
+
+test('Phase 2: an uncertain capture (needs review) does not send an iPhone budget alert; a sure one does', () => {
+  const gas = fresh();
+  gas.call('budget.set', { category_id: 'lain', limit: 10000 });
+  const r = cap(gas, 0, { source_app: 'myBCA', title: 'Financial Diary', body: 'You spent IDR 11,000.00 at Shopping.' });
+  assert.equal(r.notify, null);
+  gas.call('budget.set', { category_id: 'makan', limit: 30000 });
+  gas.call('rule.upsert', { kind: 'merchant', merchant_norm: 'KOPI SEJAHTERA', category_id: 'makan' });
+  const s = cap(gas, 1, F.F1); // fictitious fixture, Rp25,000 at KOPI SEJAHTERA
+  assert.match(s.notify || '', /83%/);
+});

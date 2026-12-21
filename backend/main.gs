@@ -76,6 +76,12 @@ var ROUTES_ = {
   'raw.list': { fn: function (d) { return Api.rawList(d); } },
   'parser.test': { fn: function (d) { return Api.parserTest(d); } },
   'account.upsert': { write: true, fn: function (d) { return Api.accountUpsert(d); } },
+  'budget.list': { fn: function (d) { return Plan.budgetList(d); } },
+  'budget.set': { write: true, fn: function (d) { return Plan.budgetSet(d); } },
+  'period.start': { write: true, fn: function (d) { return Plan.periodStart(d); } },
+  'period.reset': { write: true, fn: function (d) { return Plan.periodReset(d); } },
+  'health': { fn: function () { return Plan.health(); } },
+  'digest': { write: true, fn: function () { return Plan.digest(); } },
   'settings.get': { fn: function () { return { data: Repo.settings() }; } },
   'settings.update': { write: true, fn: function (d) { return Api.settingsUpdate(d); } }
 };

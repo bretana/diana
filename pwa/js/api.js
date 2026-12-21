@@ -51,6 +51,8 @@ export async function call(action, data = {}, opts = {}) {
   let json;
   try { json = await res.json(); } catch { throw new ApiError('bad_response'); }
   if (!json.ok) throw new ApiError(json.error || 'server_error');
+  // budget alerts (PRD 9.3) come back with the write that crossed the threshold
+  if (json.notify && action !== 'digest') window.dispatchEvent(new CustomEvent('diana:alert', { detail: json.notify }));
   return json.data;
 }
 

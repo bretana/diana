@@ -4,6 +4,120 @@
  * Tempel seluruh isi file ini ke Code.gs di editor Apps Script.
  */
 
+// ===== core/budget.js =====
+/**
+ * Diana — budget usage per category per period (PRD 9.2) and alerts (9.3). PURE.
+ *   used = Σ expense + Σ fee + Σ installment charges − Σ refund/reimbursement (in, same category)
+ *   Not counted: transfer_internal, adjustment, installment_parent, void, pending.
+ *   needs_review counts in its guessed category AND in the "uncategorised" line.
+ */
+var DianaBudget = (function () {
+  var U = function () { return DianaUtil; };
+  var COUNTED_OUT = ['expense', 'fee'];
+  var COUNTED_BACK = ['refund', 'reimbursement'];
+
+  function contribution(t) {
+    if (t.status === 'void' || t.status === 'pending') return 0;
+    if (t.direction === 'out' && COUNTED_OUT.indexOf(t.type) >= 0) return t.amount;
+    if (t.direction === 'in' && COUNTED_BACK.indexOf(t.type) >= 0) return -t.amount;
+    return 0;
+  }
+
+  /** { by_category: {id: used}, uncategorised, total } for one period. charges: InstallmentCharges rows. */
+  function usage(txs, periodId, charges) {
+    var by = {}, unc = 0, total = 0;
+    txs.forEach(function (t) {
+      if (t.period_id !== periodId) return;
+      var v = contribution(t);
+      if (!v) return;
+      by[t.category_id] = (by[t.category_id] || 0) + v;
+      total += v;
+      if ((t.status === 'needs_review' || t.status === 'possible_duplicate') && v > 0) unc += v;
+    });
+    (charges || []).forEach(function (c) {
+      if (c.period_id !== periodId || !c.amount) return;
+      by[c.category_id] = (by[c.category_id] || 0) + c.amount;
+      total += c.amount;
+    });
+    return { by_category: by, uncategorised: unc, total: total };
+  }
+
+  function thresholds(settings) {
+    var t = U().splitList(settings.alert_thresholds || '80,100').map(function (x) { return U().toInt(x, 0); })
+      .filter(function (x) { return x > 0; });
+    return t.sort(function (a, b) { return a - b; });
+  }
+
+  function activeBudgets(budgets) {
+    var m = {};
+    (budgets || []).forEach(function (b) {
+      if (b.active === false || String(b.active) === 'false' || !(b.limit > 0)) return;
+      m[b.category_id] = b.limit;
+    });
+    return m;
+  }
+
+  /**
+   * Alerts to send and AlertsSent rows to clear (9.3): each threshold once per category per period;
+   * a row is cleared when usage drops below its threshold so it can fire again.
+   * sent: AlertsSent rows. Returns { send: [{category_id, threshold, used, limit}], clear: [row] }
+   */
+  function check(use, budgets, sent, periodId, settings) {
+    var lim = activeBudgets(budgets);
+    var ths = thresholds(settings);
+    var have = {};
+    var clear = [];
+    (sent || []).forEach(function (r) {
+      if (r.period_id !== periodId) return;
+      var l = lim[r.category_id], used = use.by_category[r.category_id] || 0;
+      if (!l || used * 100 < r.threshold * l) clear.push(r);
+      else have[r.category_id + ':' + r.threshold] = true;
+    });
+    var send = [];
+    Object.keys(lim).forEach(function (cat) {
+      var used = use.by_category[cat] || 0;
+      ths.forEach(function (th) {
+        if (used * 100 >= th * lim[cat] && !have[cat + ':' + th]) send.push({ category_id: cat, threshold: th, used: used, limit: lim[cat] });
+      });
+    });
+    send.sort(function (a, b) { return b.threshold - a.threshold || b.used / b.limit - a.used / a.limit; });
+    return { send: send, clear: clear };
+  }
+
+  /**
+   * Alert text (English UI). daysLeft = days until the next period starts (incl. today), null for past periods.
+   *  "⛽ Fuel 80%: Rp800K of Rp1M. Rp200K left for 9 days."
+   *  "🚨 Food & Drinks over budget by Rp150K (Rp2.15M / Rp2M)."
+   */
+  function alertText(a, cat, daysLeft) {
+    var name = cat ? cat.name : a.category_id;
+    var icon = cat && cat.icon ? cat.icon + ' ' : '';
+    var S = U().formatRpShort;
+    if (a.used > a.limit || a.threshold >= 100) {
+      var over = a.used - a.limit;
+      return over > 0
+        ? '🚨 ' + name + ' over budget by ' + S(over) + ' (' + S(a.used) + ' / ' + S(a.limit) + ').'
+        : '🚨 ' + name + ' budget used up: ' + S(a.used) + ' of ' + S(a.limit) + '.';
+    }
+    return icon + name + ' ' + Math.floor(a.used * 100 / a.limit) + '%: ' + S(a.used) + ' of ' + S(a.limit) + '.' +
+      ' ' + S(a.limit - a.used) + ' left' + (daysLeft ? ' for ' + daysLeft + ' day' + (daysLeft === 1 ? '' : 's') : '') + '.';
+  }
+
+  /** Rows for the Budget screen: every expense category, with or without a limit. */
+  function rows(use, budgets, categories) {
+    var lim = activeBudgets(budgets);
+    return categories.filter(function (c) { return c.kind === 'expense' && c.active !== false; }).map(function (c) {
+      var used = use.by_category[c.id] || 0, l = lim[c.id] || 0;
+      return { category_id: c.id, used: used, limit: l, left: l ? l - used : null, pct: l ? Math.round(used * 100 / l) : null };
+    }).sort(function (a, b) {
+      if (!!b.limit !== !!a.limit) return b.limit ? 1 : -1;
+      return (b.pct || 0) - (a.pct || 0) || b.used - a.used;
+    });
+  }
+
+  return { usage: usage, check: check, alertText: alertText, rows: rows, thresholds: thresholds, contribution: contribution };
+})();
+
 // ===== core/categorize.js =====
 /**
  * Diana — kategorisasi (Bagian 8.7).
@@ -117,6 +231,73 @@ var DianaCategorize = (function () {
     categorize: categorize, matchKeyword: matchKeyword, keywordMatches: keywordMatches,
     isGenericMerchant: isGenericMerchant, isTransferToPerson: isTransferToPerson
   };
+})();
+
+// ===== core/health.js =====
+/**
+ * Diana — capture health (PRD 11) and the digest text. PURE.
+ */
+var DianaHealth = (function () {
+  var U = function () { return DianaUtil; };
+  var DAY = 86400000;
+
+  /**
+   * Per app: last notification, count in 7 days, failed in 7 days, usually-active flag and status.
+   *   usually active = on average >= 1 notification / 3 days over the last 30 days
+   *   red    = usually active and silent >= silence_days, or >= 3 failed in 7 days
+   *   yellow = any failed in 7 days, or usually active and silent >= 2 days
+   * apps: names to always list (from Accounts.source_apps + context apps). raws: RawNotifications.
+   */
+  function apps(appNames, raws, nowIso, settings) {
+    var now = U().ms(nowIso);
+    var silence = U().toInt(settings.silence_days, 4);
+    var m = {};
+    var key = function (a) { return String(a || '').toLowerCase(); };
+    (appNames || []).forEach(function (a) { if (a) m[key(a)] = { app: a, last_at: null, n7: 0, n30: 0, failed7: 0 }; });
+    (raws || []).forEach(function (r) {
+      var k = key(r.source_app);
+      if (!k) return;
+      var x = m[k] || (m[k] = { app: r.source_app, last_at: null, n7: 0, n30: 0, failed7: 0 });
+      var t = U().ms(r.received_at);
+      if (!x.last_at || t > U().ms(x.last_at)) x.last_at = r.received_at;
+      if (now - t <= 7 * DAY) { x.n7++; if (r.parse_status === 'failed') x.failed7++; }
+      if (now - t <= 30 * DAY) x.n30++;
+    });
+    return Object.keys(m).map(function (k) {
+      var x = m[k];
+      x.usually_active = x.n30 >= 10;
+      x.silent_days = x.last_at ? Math.floor((now - U().ms(x.last_at)) / DAY) : null;
+      if ((x.usually_active && x.silent_days >= silence) || x.failed7 >= 3) x.status = 'red';
+      else if (x.failed7 > 0 || (x.usually_active && x.silent_days >= 2)) x.status = 'yellow';
+      else x.status = x.last_at ? 'green' : 'grey';
+      return x;
+    }).sort(function (a, b) { return ['red', 'yellow', 'green', 'grey'].indexOf(a.status) - ['red', 'yellow', 'green', 'grey'].indexOf(b.status) || String(a.app).localeCompare(String(b.app)); });
+  }
+
+  /**
+   * Digest lines (daily 21:00; weekly on Sunday). parts: { review, failed24: [apps], health, alerts: [text],
+   * weekly: { out, count, top: [{name, amount}] } | null, budgetsHot: [text] }
+   */
+  function digest(parts, settings) {
+    var lines = [];
+    var silence = U().toInt(settings.silence_days, 4);
+    (parts.alerts || []).forEach(function (a) { lines.push(a); });
+    if (parts.review) lines.push('📝 ' + parts.review + ' transaction' + (parts.review === 1 ? '' : 's') + ' to review in Diana.');
+    if (parts.failed24 && parts.failed24.length) lines.push('⚠️ Couldn\'t read notifications from ' + parts.failed24.join(', ') + '. Check the Raw Inbox.');
+    (parts.health || []).forEach(function (h) {
+      if (h.failed7 >= 3) lines.push('🛠️ ' + h.app + ' notifications may have changed format (' + h.failed7 + ' failed in 7 days). Update the template in Parser Lab.');
+      if (h.usually_active && h.silent_days >= silence) lines.push('🔕 No notifications from ' + h.app + ' for ' + h.silent_days + ' days. The automation may be off (iOS update?).');
+    });
+    if (parts.weekly) {
+      var w = parts.weekly;
+      lines.push('📊 This week: spent ' + U().formatRpShort(w.out) + ' in ' + w.count + ' transaction' + (w.count === 1 ? '' : 's') +
+        (w.top && w.top.length ? '. Top: ' + w.top.map(function (x) { return x.name + ' ' + U().formatRpShort(x.amount); }).join(', ') : '') + '.');
+      (parts.budgetsHot || []).forEach(function (b) { lines.push(b); });
+    }
+    return lines.length ? lines.join('\n') : null;
+  }
+
+  return { apps: apps, digest: digest };
 })();
 
 // ===== core/match.js =====
@@ -614,9 +795,10 @@ var DianaParse = (function () {
 
 // ===== core/period.js =====
 /**
- * Diana — periode budget.
- * Fase 0: hanya aturan fallback tanggal gajian (default 25). Deteksi gaji (mulai periode lebih awal,
- * tab Periods) ditambahkan di Fase 2 sesuai Bagian 9.1.
+ * Diana — budget periods (PRD 9.1). PURE.
+ * A period starts when a salary is detected on/after salary_window_start_day (20) and before the payday
+ * fallback (25th 00:00); otherwise on the 25th 00:00. Salary after the fallback doesn't move the period.
+ * Stored starts (Periods tab): 'salary_detected' and 'manual' rows. Fallback starts are computed.
  */
 var DianaPeriod = (function () {
   var U = function () { return DianaUtil; };
@@ -658,7 +840,81 @@ var DianaPeriod = (function () {
     return fallbackFor(new Date(U().ms(period.start_at) - 1000).toISOString(), payday);
   }
 
-  return { fallbackFor: fallbackFor, progress: progress, previous: previous, MONTHS: MONTHS };
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  function windowStart(y, m, settings) { return U().jktIso(y, m, U().toInt(settings.salary_window_start_day, 20)); }
+
+  /**
+   * Period start boundaries for the months around isoAt (2 before .. 1 after).
+   * Per month: the earliest stored start inside [20th 00:00, 25th 00:00) wins, else the 25th 00:00.
+   * Manual starts outside that window are extra boundaries.
+   * stored: [{ id, start_at, start_reason, salary_tx_id }]
+   */
+  function boundaries(stored, isoAt, settings) {
+    settings = settings || {};
+    var payday = U().toInt(settings.payday_fallback_day, 25);
+    var p = U().jktParts(isoAt);
+    var out = [];
+    var used = {};
+    for (var k = -3; k <= 1; k++) {
+      var y = p.y, m = p.m + k;
+      while (m < 1) { m += 12; y--; }
+      while (m > 12) { m -= 12; y++; }
+      var ws = U().ms(windowStart(y, m, settings)), fb = U().ms(U().jktIso(y, m, payday));
+      var inWin = (stored || []).filter(function (r) { var t = U().ms(r.start_at); return t >= ws && t < fb; })
+        .sort(function (a, b) { return U().ms(a.start_at) - U().ms(b.start_at); })[0];
+      var id = 'P' + y + '-' + pad2(m);
+      if (inWin) { used[inWin.start_at] = true; out.push({ id: id, start_at: U().normalizeIso(inWin.start_at), reason: inWin.start_reason || 'manual', salary_tx_id: inWin.salary_tx_id || '' }); }
+      else out.push({ id: id, start_at: U().jktIso(y, m, payday), reason: 'fallback_' + payday, salary_tx_id: '' });
+    }
+    (stored || []).forEach(function (r) {
+      if (used[r.start_at] || r.start_reason !== 'manual') return;
+      var d = U().jktParts(r.start_at);
+      out.push({ id: 'P' + d.y + '-' + pad2(d.m) + '-' + pad2(d.d), start_at: U().normalizeIso(r.start_at), reason: 'manual', salary_tx_id: '' });
+    });
+    return out.sort(function (a, b) { return U().ms(a.start_at) - U().ms(b.start_at); });
+  }
+
+  /** The period containing isoAt, honouring stored salary/manual starts. */
+  function resolve(stored, isoAt, settings) {
+    var bs = boundaries(stored, isoAt, settings);
+    var t = U().ms(isoAt);
+    for (var i = bs.length - 2; i >= 0; i--) {
+      if (U().ms(bs[i].start_at) <= t) {
+        var per = build(bs[i].id, bs[i].start_at, bs[i + 1].start_at, bs[i].reason);
+        per.salary_tx_id = bs[i].salary_tx_id;
+        return per;
+      }
+    }
+    return fallbackFor(isoAt, U().toInt((settings || {}).payday_fallback_day, 25));
+  }
+
+  /** The period before `period` (same rules). */
+  function previousOf(stored, period, settings) {
+    return resolve(stored, U().toIso(new Date(U().ms(period.start_at) - 1000)), settings);
+  }
+
+  /**
+   * Does this salary transaction start a new period? Yes when it falls in [20th, 25th 00:00) of its month,
+   * the running period is >= 20 days old, and no salary/manual start exists in that window yet.
+   * Returns the Periods row to store, or null.
+   */
+  function salaryStart(tx, stored, settings) {
+    if (!tx || tx.category_id !== 'gaji' || tx.direction !== 'in' || tx.status === 'void' || tx.status === 'pending') return null;
+    var payday = U().toInt(settings.payday_fallback_day, 25);
+    var d = U().jktParts(tx.occurred_at);
+    var t = U().ms(tx.occurred_at);
+    if (t < U().ms(windowStart(d.y, d.m, settings)) || t >= U().ms(U().jktIso(d.y, d.m, payday))) return null;
+    var current = resolve(stored, tx.occurred_at, settings);
+    if (current.start_reason !== 'fallback_' + payday && U().ms(current.start_at) >= U().ms(windowStart(d.y, d.m, settings))) return null;
+    if ((t - U().ms(current.start_at)) / 86400000 < 20) return null;
+    return { id: 'P' + d.y + '-' + pad2(d.m), start_at: U().normalizeIso(tx.occurred_at), end_at: '', start_reason: 'salary_detected', salary_tx_id: tx.id };
+  }
+
+  return {
+    fallbackFor: fallbackFor, progress: progress, previous: previous, MONTHS: MONTHS,
+    boundaries: boundaries, resolve: resolve, previousOf: previousOf, salaryStart: salaryStart
+  };
 })();
 
 // ===== core/review.js =====
@@ -741,7 +997,8 @@ var DianaSchema = (function () {
       ['id', 'str'], ['start_at', 'dt'], ['end_at', 'dt'], ['start_reason', 'str'], ['salary_tx_id', 'str']
     ],
     AlertsSent: [
-      ['period_id', 'str'], ['category_id', 'str'], ['threshold', 'int'], ['sent_at', 'dt']
+      ['period_id', 'str'], ['category_id', 'str'], ['threshold', 'int'], ['sent_at', 'dt'],
+      ['channel', 'str'], ['digested_at', 'dt']
     ],
     Reconciliations: [
       ['id', 'str'], ['account_id', 'str'], ['at', 'dt'], ['expected_balance', 'int'], ['actual_balance', 'int'],
@@ -1368,9 +1625,7 @@ var Api = (function () {
     }
     var settings = Repo.settings();
     var now = DianaUtil.nowIso();
-    var payday = DianaUtil.toInt(settings.payday_fallback_day, 25);
-    var period = DianaPeriod.fallbackFor(now, payday);
-    period.progress = DianaPeriod.progress(period, now);
+    var period = Svc.currentPeriod(now);
 
     var txs = Repo.all('Transactions').filter(function (t) { return t.status !== 'void'; });
     var accounts = Repo.all('Accounts').map(function (a) {
@@ -1405,6 +1660,8 @@ var Api = (function () {
       recent: sorted.slice(0, 30).map(slimTx),
       quick: quickTemplates(sorted, now),
       counts: { raw_failed_7d: rawFailed, raw_total: raws.length },
+      budgets: Plan.homeBudgets(period.id),
+      previous_period_id: DianaPeriod.previousOf(Repo.all('Periods'), period, settings).id,
       settings: settings,
       setup_completed: !!settings.setup_completed_at
     };
@@ -1482,9 +1739,8 @@ var Api = (function () {
       category_source: cat.category_source, confidence: cat.confidence,
       source: source, note: text(d.note).trim().slice(0, 300)
     }, settings);
-    Repo.insert('Transactions', tx);
-    Repo.audit(source === 'telegram' ? 'telegram' : 'user', 'transaction', tx.id, 'create', null, tx);
-    return { data: slimTx(tx) };
+    Svc.insertTx(tx, source === 'telegram' ? 'telegram' : 'user');
+    return { data: slimTx(tx), notify: Svc.budgetCheckTxs([tx], source === 'telegram' ? 'notify' : 'app') };
   }
 
   // ---------------------------------------------------------------- raw inbox
@@ -1629,6 +1885,13 @@ var Capture = (function () {
     sweep(E);
     var notify = processRaw(raw, E);
     Repo.insert('RawNotifications', raw);
+    // 8.8 / 9.3: a budget alert outranks everything else in the single notify text
+    var tx = raw.transaction_id ? Repo.findBy('Transactions', 'id', raw.transaction_id) : null;
+    // an uncertain tx (needs review) may still become a top-up/transfer seconds later (e.g. myBCA "You spent"
+    // before GoPay's "Top up … udah masuk"), so its alert waits for the app banner / digest instead of the iPhone
+    var sure = tx && tx.status !== 'needs_review' && tx.status !== 'possible_duplicate';
+    var alert = Svc.budgetCheckTxs([tx, { period_id: Svc.periodFor(E.now).id }], sure ? 'notify' : 'app');
+    if (alert && sure) notify = alert;
     return { data: { raw_id: raw.id, parse_status: raw.parse_status, transaction_id: raw.transaction_id || null }, notify: notify };
   }
 
@@ -1957,6 +2220,12 @@ var ROUTES_ = {
   'raw.list': { fn: function (d) { return Api.rawList(d); } },
   'parser.test': { fn: function (d) { return Api.parserTest(d); } },
   'account.upsert': { write: true, fn: function (d) { return Api.accountUpsert(d); } },
+  'budget.list': { fn: function (d) { return Plan.budgetList(d); } },
+  'budget.set': { write: true, fn: function (d) { return Plan.budgetSet(d); } },
+  'period.start': { write: true, fn: function (d) { return Plan.periodStart(d); } },
+  'period.reset': { write: true, fn: function (d) { return Plan.periodReset(d); } },
+  'health': { fn: function () { return Plan.health(); } },
+  'digest': { write: true, fn: function () { return Plan.digest(); } },
   'settings.get': { fn: function () { return { data: Repo.settings() }; } },
   'settings.update': { write: true, fn: function (d) { return Api.settingsUpdate(d); } }
 };
@@ -1983,6 +2252,185 @@ function safeEqual_(a, b) {
   for (var i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
 }
+
+// ===== plan.gs =====
+/**
+ * Diana — Phase 2: budgets (9.2), period starts (9.1), alerts (9.3), capture health (11) and the digest.
+ * Pure logic in core/period.js, core/budget.js, core/health.js.
+ */
+var Plan = (function () {
+  function useFor(periodId) {
+    return DianaBudget.usage(Repo.all('Transactions'), periodId, Repo.all('InstallmentCharges'));
+  }
+
+  /** Budget screen: current (or given) period, rows for every expense category, last period's usage. */
+  function budgetList(d) {
+    var now = DianaUtil.nowIso();
+    var cur = Svc.currentPeriod(now);
+    var stored = Repo.all('Periods');
+    var settings = Repo.settings();
+    var period = cur;
+    if (d && d.period_id && d.period_id !== cur.id) {
+      var p = cur;
+      for (var i = 0; i < 24 && p.id !== d.period_id; i++) p = DianaPeriod.previousOf(stored, p, settings);
+      if (p.id === d.period_id) period = p;
+    }
+    var use = useFor(period.id);
+    var prev = DianaPeriod.previousOf(stored, period, settings);
+    var prevUse = useFor(prev.id);
+    var rows = DianaBudget.rows(use, Repo.all('Budgets'), Repo.all('Categories')).map(function (r) {
+      r.prev_used = prevUse.by_category[r.category_id] || 0;
+      return r;
+    });
+    var limits = rows.reduce(function (s, r) { return s + (r.limit || 0); }, 0);
+    var budgetedUsed = rows.reduce(function (s, r) { return s + (r.limit ? r.used : 0); }, 0);
+    return { data: {
+      period: period, previous: { id: prev.id, label: prev.label },
+      current_id: cur.id, rows: rows, total_used: use.total, budgeted_used: budgetedUsed, total_limit: limits, uncategorised: use.uncategorised
+    } };
+  }
+
+  /** Set (limit > 0) or clear (limit 0) a category budget, then re-check alerts for the current period. */
+  function budgetSet(d) {
+    var cat = d && d.category_id;
+    var cats = Svc.categoriesById();
+    if (!cat || !cats[cat] || cats[cat].kind !== 'expense') throw Repo.userError('bad_category');
+    var limit = DianaUtil.toInt(d.limit, -1);
+    if (limit < 0) throw Repo.userError('bad_amount');
+    var before = Repo.findBy('Budgets', 'category_id', cat);
+    var row = { category_id: cat, limit: limit, active: limit > 0, updated_at: DianaUtil.nowIso() };
+    var after = before ? Repo.update('Budgets', cat, row, 'category_id') : Repo.insert('Budgets', row);
+    Repo.audit('user', 'budget', cat, before ? 'update' : 'create', before, after);
+    var cur = Svc.periodFor(DianaUtil.nowIso());
+    return { data: row, notify: Svc.budgetCheck(cur.id, 'app') };
+  }
+
+  /** Manually start a new period at d.start_at (e.g. salary came outside the 20th–24th window). */
+  function periodStart(d) {
+    var iso = DianaUtil.normalizeIso(d && d.start_at);
+    if (!iso) throw Repo.userError('bad_date');
+    var p = DianaUtil.jktParts(iso);
+    var row = { id: 'M' + p.y + '-' + (p.m < 10 ? '0' : '') + p.m + '-' + (p.d < 10 ? '0' : '') + p.d, start_at: iso, end_at: '', start_reason: 'manual', salary_tx_id: '' };
+    Repo.insert('Periods', row);
+    Repo.audit('user', 'period', row.id, 'manual_start', null, row);
+    Svc.repartition(iso);
+    return { data: Svc.currentPeriod(DianaUtil.nowIso()) };
+  }
+
+  /** Remove a stored (salary/manual) period start; the 25th fallback applies again. */
+  function periodReset(d) {
+    var rows = Repo.all('Periods').filter(function (r) { return r.start_at === DianaUtil.normalizeIso(d && d.start_at); });
+    if (!rows.length) throw Repo.userError('not_found');
+    rows.sort(function (a, b) { return b._row - a._row; }).forEach(function (r) {
+      Repo.removeRow('Periods', r);
+      Repo.audit('user', 'period', r.id, 'reset', r, null);
+    });
+    Svc.repartition(rows[0].start_at);
+    return { data: Svc.currentPeriod(DianaUtil.nowIso()) };
+  }
+
+  function appNames() {
+    var names = [];
+    Repo.all('Accounts').forEach(function (a) {
+      if (a.active === false) return;
+      DianaUtil.splitList(a.source_apps).forEach(function (n) { if (names.indexOf(n) < 0) names.push(n); });
+    });
+    return names;
+  }
+
+  function healthApps(now) {
+    var since = DianaUtil.ms(now) - 31 * 86400000;
+    var raws = Repo.all('RawNotifications').filter(function (r) { return DianaUtil.ms(r.received_at) >= since; });
+    return DianaHealth.apps(appNames(), raws, now, Repo.settings());
+  }
+
+  /** Health screen (11): per-app status, last capture, queued/failed counts, recent errors. */
+  function health() {
+    var now = DianaUtil.nowIso();
+    var raws = Repo.all('RawNotifications');
+    var last = raws.reduce(function (m, r) { return !m || DianaUtil.ms(r.received_at) > DianaUtil.ms(m) ? r.received_at : m; }, null);
+    var errors = Repo.all('Errors').slice(-10).reverse().map(function (e) { return { at: e.at, action: e.action, message: String(e.message || '').slice(0, 160) }; });
+    return { data: {
+      now: now, apps: healthApps(now), last_capture_at: last,
+      queued: raws.filter(function (r) { return r.parse_status === 'queued'; }).length,
+      failed_7d: raws.filter(function (r) { return r.parse_status === 'failed' && DianaUtil.ms(now) - DianaUtil.ms(r.received_at) <= 7 * 86400000; }).length,
+      errors: errors
+    } };
+  }
+
+  /**
+   * Digest (Shortcut "Diana Review Harian", daily 21:00): budget alerts not yet delivered by iPhone notification,
+   * review count, failed reads in 24 h, health warnings, and on reconcile_day a weekly summary.
+   * Returns { notify: text|null }. Calling it twice the same day repeats only the non-alert lines.
+   */
+  function digest() {
+    var now = DianaUtil.nowIso();
+    var settings = Repo.settings();
+    Capture.sweep(now);
+    var cats = Svc.categoriesById();
+    var cur = Svc.currentPeriod(now);
+    var txs = Repo.all('Transactions');
+    var use = useFor(cur.id);
+    var budgets = Repo.all('Budgets');
+    var limits = {};
+    budgets.forEach(function (b) { if (b.active !== false && b.limit > 0) limits[b.category_id] = b.limit; });
+
+    var alerts = [];
+    Repo.all('AlertsSent').forEach(function (r) {
+      if (r.digested_at || r.period_id !== cur.id) return;
+      var used = use.by_category[r.category_id] || 0;
+      if (limits[r.category_id]) alerts.push({ row: r, a: { category_id: r.category_id, threshold: r.threshold, used: used, limit: limits[r.category_id] } });
+      Repo.updateRow('AlertsSent', r, { digested_at: now });
+    });
+    var seen = {};
+    var alertTexts = alerts.sort(function (x, y) { return y.a.threshold - x.a.threshold; })
+      .filter(function (x) { if (seen[x.a.category_id]) return false; seen[x.a.category_id] = true; return true; })
+      .map(function (x) { return DianaBudget.alertText(x.a, cats[x.a.category_id], cur.progress.remaining); });
+
+    var review = txs.filter(function (t) { return t.status === 'needs_review' || t.status === 'possible_duplicate'; }).length;
+    var dayAgo = DianaUtil.ms(now) - 86400000;
+    var failed24 = [];
+    Repo.all('RawNotifications').forEach(function (r) {
+      if (r.parse_status === 'failed' && DianaUtil.ms(r.received_at) >= dayAgo && failed24.indexOf(r.source_app) < 0) failed24.push(r.source_app);
+    });
+
+    var weekly = null, hot = [];
+    var dayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][DianaUtil.jktParts(now).dow];
+    if (String(settings.reconcile_day || 'Sunday').toLowerCase() === dayName.toLowerCase()) {
+      var weekAgo = DianaUtil.ms(now) - 7 * 86400000;
+      var by = {}, out = 0, n = 0;
+      txs.forEach(function (t) {
+        if (DianaUtil.ms(t.occurred_at) < weekAgo) return;
+        var v = DianaBudget.contribution(t);
+        if (v <= 0) return;
+        out += v; n++;
+        by[t.category_id] = (by[t.category_id] || 0) + v;
+      });
+      weekly = { out: out, count: n, top: Object.keys(by).sort(function (a, b) { return by[b] - by[a]; }).slice(0, 3)
+        .map(function (k) { return { name: cats[k] ? cats[k].name : k, amount: by[k] }; }) };
+      Object.keys(limits).forEach(function (k) {
+        var u = use.by_category[k] || 0;
+        if (u * 100 >= 80 * limits[k] && !seen[k]) hot.push((cats[k] ? cats[k].icon + ' ' + cats[k].name : k) + ': ' + DianaUtil.formatRpShort(u) + ' of ' + DianaUtil.formatRpShort(limits[k]) + ' used.');
+      });
+    }
+
+    var text = DianaHealth.digest({ alerts: alertTexts, review: review, failed24: failed24, health: healthApps(now), weekly: weekly, budgetsHot: hot }, settings);
+    return { data: { lines: text ? text.split('\n').length : 0 }, notify: text };
+  }
+
+  /** Bootstrap extras: the budgets that matter on Home (used ≥ 50% or over), most used first. */
+  function homeBudgets(periodId) {
+    var use = useFor(periodId);
+    return DianaBudget.rows(use, Repo.all('Budgets'), Repo.all('Categories'))
+      .filter(function (r) { return r.limit; })
+      .slice(0, 4);
+  }
+
+  return {
+    budgetList: budgetList, budgetSet: budgetSet, periodStart: periodStart, periodReset: periodReset,
+    health: health, digest: digest, homeBudgets: homeBudgets
+  };
+})();
 
 // ===== repo.gs =====
 /**
@@ -2049,6 +2497,16 @@ var Repo = (function () {
     if (headers_[table]) return headers_[table];
     var sh = sheet(table);
     var h = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(String);
+    // light migration: append schema columns the sheet doesn't have yet (same as setup(), but automatic)
+    if (h.join('') && DianaSchema.tables[table]) {
+      var missing = DianaSchema.columnNames(table).filter(function (c) { return h.indexOf(c) < 0; });
+      if (missing.length) {
+        var at = h.length + 1;
+        sh.getRange(1, at, sh.getMaxRows(), missing.length).setNumberFormat('@');
+        sh.getRange(1, at, 1, missing.length).setValues([missing]).setFontWeight('bold');
+        h = h.concat(missing);
+      }
+    }
     headers_[table] = h;
     return h;
   }
@@ -2115,6 +2573,11 @@ var Repo = (function () {
     keyField = keyField || 'id';
     var current = findBy(table, keyField, keyValue);
     if (!current) throw userError('not_found');
+    return updateRow(table, current, patch);
+  }
+
+  /** Patch a row object previously read with all() (uses its _row; for tables without an id). */
+  function updateRow(table, current, patch) {
     var next = {};
     for (var k in current) next[k] = current[k];
     for (var p in patch) next[p] = patch[p];
@@ -2131,6 +2594,13 @@ var Repo = (function () {
     sheet(table).deleteRow(current._row);
     delete cache_[table];
     return current;
+  }
+
+  /** Delete a row object previously read with all()/tail() (uses its _row). */
+  function removeRow(table, row) {
+    if (!row || !row._row) return;
+    sheet(table).deleteRow(row._row);
+    delete cache_[table];
   }
 
   function newId(prefix) {
@@ -2197,7 +2667,7 @@ var Repo = (function () {
   function resetRequestCache() { cache_ = {}; headers_ = {}; }
 
   return {
-    all: all, tail: tail, insert: insert, update: update, remove: remove, findBy: findBy, newId: newId,
+    all: all, tail: tail, insert: insert, update: update, updateRow: updateRow, remove: remove, removeRow: removeRow, findBy: findBy, newId: newId,
     settings: settings, setSetting: setSetting, audit: audit, logError: logError, sha256Hex: sha256Hex,
     readCacheGet: readCacheGet, readCachePut: readCachePut, readCacheBust: readCacheBust,
     resetRequestCache: resetRequestCache, userError: userError, strip: strip,
@@ -2418,10 +2888,78 @@ var Svc = (function () {
     }, settings);
   }
 
+  // ---------------------------------------------------------------- periods (9.1)
+  function periodFor(iso) { return DianaPeriod.resolve(Repo.all('Periods'), iso, Repo.settings()); }
+
+  function currentPeriod(nowIso) {
+    var p = periodFor(nowIso);
+    p.progress = DianaPeriod.progress(p, nowIso);
+    return p;
+  }
+
+  /** Re-stamp period_id on transactions from fromIso on (after a new salary/manual period start). */
+  function repartition(fromIso) {
+    var from = DianaUtil.ms(fromIso) - 40 * 86400000;
+    Repo.all('Transactions').filter(function (t) { return DianaUtil.ms(t.occurred_at) >= from; }).forEach(function (t) {
+      var id = periodFor(t.occurred_at).id;
+      if (id !== t.period_id) Repo.update('Transactions', t.id, { period_id: id });
+    });
+  }
+
+  /** A salary transaction may start a new period (9.1). */
+  function maybeSalaryStart(tx) {
+    if (!tx || tx.category_id !== 'gaji') return null;
+    var row = DianaPeriod.salaryStart(tx, Repo.all('Periods'), Repo.settings());
+    if (!row) return null;
+    Repo.insert('Periods', row);
+    Repo.audit('system', 'period', row.id, 'salary_start', null, row);
+    repartition(row.start_at);
+    return row;
+  }
+
   function insertTx(tx, actor) {
+    tx.period_id = periodFor(tx.occurred_at).id;
     Repo.insert('Transactions', tx);
     Repo.audit(actor || 'system', 'transaction', tx.id, 'create', null, tx);
+    maybeSalaryStart(tx);
     return tx;
+  }
+
+  // ---------------------------------------------------------------- budget alerts (9.3)
+  /**
+   * Check the period's budgets after a change. New crossings are stored in AlertsSent (once per category,
+   * threshold and period); rows below their threshold are removed so they can fire again.
+   * channel 'notify' (iPhone notification from the capture reply) or 'app' (PWA banner + next digest).
+   * Returns the text of the most important new alert, or null.
+   */
+  function budgetCheck(periodId, channel) {
+    if (!periodId) return null;
+    var settings = Repo.settings();
+    var use = DianaBudget.usage(Repo.all('Transactions'), periodId, Repo.all('InstallmentCharges'));
+    var res = DianaBudget.check(use, Repo.all('Budgets'), Repo.all('AlertsSent'), periodId, settings);
+    res.clear.slice().sort(function (a, b) { return b._row - a._row; }).forEach(function (r) { Repo.removeRow('AlertsSent', r); });
+    if (!res.send.length) return null;
+    var now = DianaUtil.nowIso();
+    var cats = categoriesById();
+    var cur = periodFor(now);
+    var days = cur.id === periodId ? DianaPeriod.progress(cur, now).remaining : null;
+    var texts = res.send.map(function (a) {
+      Repo.insert('AlertsSent', { period_id: periodId, category_id: a.category_id, threshold: a.threshold, sent_at: now, channel: channel || 'app', digested_at: channel === 'notify' ? now : '' });
+      return DianaBudget.alertText(a, cats[a.category_id], days);
+    });
+    // one alert per category: the highest threshold (send[] is sorted 100 before 80)
+    var seen = {};
+    var top = res.send.filter(function (a) { if (seen[a.category_id]) return false; seen[a.category_id] = true; return true; });
+    return top.map(function (a) { return DianaBudget.alertText(a, cats[a.category_id], days); })[0] || texts[0];
+  }
+
+  /** Budget check for the periods of the given transactions; returns the first alert text. */
+  function budgetCheckTxs(txList, channel) {
+    var ids = {};
+    var text = null;
+    (txList || []).forEach(function (t) { if (t && t.period_id) ids[t.period_id] = true; });
+    Object.keys(ids).forEach(function (pid) { var x = budgetCheck(pid, channel); if (x && !text) text = x; });
+    return text;
   }
 
   /** Update a transaction with an audit row. Returns the new object. */
@@ -2429,8 +2967,10 @@ var Svc = (function () {
     var before = Repo.findBy('Transactions', 'id', id);
     if (!before) throw Repo.userError('not_found');
     patch.updated_at = DianaUtil.nowIso();
+    if (patch.occurred_at) patch.period_id = periodFor(patch.occurred_at).id;
     var after = Repo.update('Transactions', id, patch);
     Repo.audit(actor || 'system', 'transaction', id, action || 'update', before, after);
+    if (after.category_id === 'gaji' && before.category_id !== 'gaji') maybeSalaryStart(after);
     return after;
   }
 
@@ -2531,7 +3071,9 @@ var Svc = (function () {
     catCtx: catCtx, templates: templates, parseCtx: parseCtx, fullText: fullText, statusFor: statusFor,
     categorizeParse: categorizeParse, buildFromParse: buildFromParse, insertTx: insertTx, updateTx: updateTx,
     appendRaw: appendRaw, internalPatch: internalPatch, makeTopup: makeTopup, pairTransfer: pairTransfer,
-    rememberMerchant: rememberMerchant, slimTx: slimTx, slimRaw: slimRaw
+    rememberMerchant: rememberMerchant, slimTx: slimTx, slimRaw: slimRaw,
+    periodFor: periodFor, currentPeriod: currentPeriod, repartition: repartition, maybeSalaryStart: maybeSalaryStart,
+    budgetCheck: budgetCheck, budgetCheckTxs: budgetCheckTxs
   };
 })();
 
@@ -2597,6 +3139,7 @@ var Telegram = (function () {
     var acc = accounts.filter(function (a) { return a.id === tx.account_id; })[0];
     var line = '✓ ' + DianaUtil.formatRp(tx.amount) + ' · ' + parsed.description + ' · ' + (cat ? cat.icon + ' ' + cat.name : tx.category_id) + ' (' + (acc ? acc.name : tx.account_id) + ')';
     if (tx.status === 'needs_review') line += '\nNot sure about the category, check the Review tab in Diana.';
+    if (res.notify) line += '\n\n' + res.notify;
     return line;
   }
 
@@ -2659,6 +3202,12 @@ var Telegram = (function () {
 var TxEdit = (function () {
   var TYPES = ['expense', 'income', 'transfer_internal', 'refund', 'cashback', 'reimbursement', 'fee', 'adjustment'];
 
+  /** Attach a budget alert (PWA banner, queued for the digest) for the periods these transactions touch. */
+  function withAlert(res, txs) {
+    res.notify = Svc.budgetCheckTxs(txs, 'app');
+    return res;
+  }
+
   function must(id) {
     var t = Repo.findBy('Transactions', 'id', String(id || ''));
     if (!t) throw Repo.userError('not_found');
@@ -2700,7 +3249,7 @@ var TxEdit = (function () {
       if (!Svc.accountById(d.to_account_id) || d.to_account_id === t.account_id) throw Repo.userError('invalid_account');
       if (t.direction !== 'out' || t.linked_id) throw Repo.userError('cannot_link');
       var res = Svc.makeTopup(t, d.to_account_id, { source: 'manual', actor: 'user', note: 'Marked as top-up in Review' });
-      return { data: Svc.slimTx(res.out) };
+      return withAlert({ data: Svc.slimTx(res.out) }, [t, res.out]);
     }
     if (d.category_id !== undefined) {
       var cat = cats[d.category_id];
@@ -2728,7 +3277,6 @@ var TxEdit = (function () {
       var iso = DianaUtil.normalizeIso(d.occurred_at);
       if (!iso) throw Repo.userError('invalid_date');
       patch.occurred_at = iso;
-      patch.period_id = DianaPeriod.fallbackFor(iso, DianaUtil.toInt(Repo.settings().payday_fallback_day, 25)).id;
     }
     if (d.note !== undefined) patch.note = Svc.text(d.note).trim().slice(0, 300);
     if (d.exclude_from_avg !== undefined) patch.exclude_from_avg = !!d.exclude_from_avg;
@@ -2745,7 +3293,7 @@ var TxEdit = (function () {
     if (d.category_id !== undefined && remember && cats[d.category_id].kind !== 'system') {
       Svc.rememberMerchant(after.merchant_norm, d.category_id, after.account_id);
     }
-    return { data: Svc.slimTx(after) };
+    return withAlert({ data: Svc.slimTx(after) }, [t, after]);
   }
 
   /** Soft delete (stays in the sheet and AuditLog). Split parts go with their parent. */
@@ -2754,7 +3302,7 @@ var TxEdit = (function () {
     var after = t.status === 'void' ? t : Svc.updateTx(t.id, { status: 'void' }, 'user', 'void');
     Repo.all('Transactions').filter(function (x) { return x.split_parent_id === t.id && x.status !== 'void'; })
       .forEach(function (x) { Svc.updateTx(x.id, { status: 'void' }, 'user', 'void'); });
-    return { data: Svc.slimTx(after) };
+    return withAlert({ data: Svc.slimTx(after) }, [t]);
   }
 
   /** d: { id, parts: [{ amount, category_id, note? }] } — sum must equal the total. Parent becomes void. */
@@ -2785,7 +3333,7 @@ var TxEdit = (function () {
       }, settings), 'user');
     });
     Svc.updateTx(t.id, { status: 'void', note: (t.note ? t.note + ' · ' : '') + 'split into ' + parts.length }, 'user', 'split');
-    return { data: created.map(Svc.slimTx) };
+    return withAlert({ data: created.map(Svc.slimTx) }, [t].concat(created));
   }
 
   /** "It's a duplicate": void this tx and move its notifications to the other one. d: { id, into_id? } */
@@ -2797,7 +3345,7 @@ var TxEdit = (function () {
     DianaUtil.splitList(t.raw_ids).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
     Svc.updateTx(into.id, { raw_ids: ids.join(',') }, 'user', 'merge_in');
     var after = Svc.updateTx(t.id, { status: 'void', linked_id: into.id }, 'user', 'merge');
-    return { data: Svc.slimTx(after) };
+    return withAlert({ data: Svc.slimTx(after) }, [t, into]);
   }
 
   /**
@@ -2807,7 +3355,7 @@ var TxEdit = (function () {
     var t = must(d.id);
     if (t.status === 'possible_duplicate') {
       var after = Svc.updateTx(t.id, { status: Svc.statusFor(t.confidence || 0), linked_id: '' }, 'user', 'keep_both');
-      return { data: Svc.slimTx(after) };
+      return withAlert({ data: Svc.slimTx(after) }, [t]);
     }
     var merged = Repo.all('AuditLog').some(function (a) { return a.entity_id === t.id && a.action === 'merge'; });
     if (t.status !== 'void' || !merged || !t.linked_id) throw Repo.userError('not_merged');
@@ -2818,7 +3366,7 @@ var TxEdit = (function () {
       Svc.updateTx(into.id, { raw_ids: keep.join(',') }, 'user', 'unmerge_out');
     }
     var restored = Svc.updateTx(t.id, { status: 'needs_review', linked_id: '' }, 'user', 'unmerge');
-    return { data: Svc.slimTx(restored) };
+    return withAlert({ data: Svc.slimTx(restored) }, [t]);
   }
 
   /**
@@ -2836,7 +3384,7 @@ var TxEdit = (function () {
       var fee = out.amount - inn.amount;
       if (fee < 0) throw Repo.userError('invalid_link');
       var r = Svc.pairTransfer(a, b, fee, 'user');
-      return { data: [Svc.slimTx(r.a), Svc.slimTx(r.b)] };
+      return withAlert({ data: [Svc.slimTx(r.a), Svc.slimTx(r.b)] }, [r.a, r.b]);
     }
     if (as !== 'refund' && as !== 'reimbursement') throw Repo.userError('invalid_link');
     var inTx = a.direction === 'in' ? a : b, orig = a.direction === 'in' ? b : a;
@@ -2845,7 +3393,7 @@ var TxEdit = (function () {
       type: as, linked_id: orig.id, category_id: orig.category_id, category_source: 'user', confidence: 1,
       status: inTx.status === 'pending' ? 'pending' : 'confirmed'
     }, 'user', 'link_' + as);
-    return { data: [Svc.slimTx(after), Svc.slimTx(orig)] };
+    return withAlert({ data: [Svc.slimTx(after), Svc.slimTx(orig)] }, [after, orig]);
   }
 
   /** Review inbox (14.5). Runs the time-based sweep first (pending timeout, unmatched contexts). */

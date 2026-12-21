@@ -106,6 +106,11 @@ h2.section { font-size: 13px; font-weight: 600; text-transform: uppercase; lette
 
 .bar { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin-top: 6px; }
 .bar > i { display: block; height: 100%; background: var(--gold); border-radius: 99px; }
+.bar.hot > i { background: var(--warn); }
+.bar.over > i { background: var(--out); }
+.num.hot, .small.hot { color: var(--warn); font-weight: 600; }
+.num.over, .small.over { color: var(--out); font-weight: 600; }
+#toast { white-space: pre-line; }
 
 .btn { appearance: none; border: 0; border-radius: 14px; padding: 14px 18px; font-weight: 600; background: var(--accent); color: var(--accent-ink); width: 100%; cursor: pointer; }
 .btn.secondary { background: var(--surface-2); color: var(--text); }

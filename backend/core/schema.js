@@ -44,7 +44,8 @@ var DianaSchema = (function () {
       ['id', 'str'], ['start_at', 'dt'], ['end_at', 'dt'], ['start_reason', 'str'], ['salary_tx_id', 'str']
     ],
     AlertsSent: [
-      ['period_id', 'str'], ['category_id', 'str'], ['threshold', 'int'], ['sent_at', 'dt']
+      ['period_id', 'str'], ['category_id', 'str'], ['threshold', 'int'], ['sent_at', 'dt'],
+      ['channel', 'str'], ['digested_at', 'dt']
     ],
     Reconciliations: [
       ['id', 'str'], ['account_id', 'str'], ['at', 'dt'], ['expected_balance', 'int'], ['actual_balance', 'int'],

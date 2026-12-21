@@ -67,7 +67,15 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   (Web App Version 7) and the row re-parsed: BCA 11,000 ↔ GoPay 10,000 transfer pair + Rp1,000 Bank Fees ✅.
   Second real top-up (22 Dec 01:01) handled automatically on Version 7: pair + fee, nothing to review ✅. The earlier
   "can't review" report was the empty inbox ("Nothing to review") after the only card was fixed — not a bug.
-  Waiting for the owner's "Phase 1 passed".
+  Owner accepted Phase 1 implicitly by asking for Phase 2 ("start phase 2", 2026-12-22).
+- **Phase 2 (budgets & periods) built (2026-12-22)**: `core/period.js` (salary in [20th, 25th) starts the period if
+  ≥20 days since the last start; else the 25th; manual starts via Budget → Change), `core/budget.js` (usage = expense
+  + fee + installment charges − refund/reimbursement; alerts 80/100 once per category+period, cleared when usage
+  drops), `core/health.js`, `plan.gs` (budget.list/set, period.start/reset, health, digest). Alerts ride on the
+  capture reply (`notify`, iPhone notification) only when the tx is NOT needs_review (a myBCA "You spent" can become a
+  GoPay top-up seconds later); otherwise channel `app` (PWA toast + 21:00 digest). `Repo.header()` appends missing
+  schema columns automatically (AlertsSent got `channel`, `digested_at`). PWA: Budget tab, Health, Home budget card
+  (SW v7). The digest needs the "Diana Review Harian" automation (docs/shortcuts-guide.md) on the iPhone.
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's

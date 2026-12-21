@@ -21,9 +21,7 @@ var Api = (function () {
     }
     var settings = Repo.settings();
     var now = DianaUtil.nowIso();
-    var payday = DianaUtil.toInt(settings.payday_fallback_day, 25);
-    var period = DianaPeriod.fallbackFor(now, payday);
-    period.progress = DianaPeriod.progress(period, now);
+    var period = Svc.currentPeriod(now);
 
     var txs = Repo.all('Transactions').filter(function (t) { return t.status !== 'void'; });
     var accounts = Repo.all('Accounts').map(function (a) {
@@ -58,6 +56,8 @@ var Api = (function () {
       recent: sorted.slice(0, 30).map(slimTx),
       quick: quickTemplates(sorted, now),
       counts: { raw_failed_7d: rawFailed, raw_total: raws.length },
+      budgets: Plan.homeBudgets(period.id),
+      previous_period_id: DianaPeriod.previousOf(Repo.all('Periods'), period, settings).id,
       settings: settings,
       setup_completed: !!settings.setup_completed_at
     };
@@ -135,9 +135,8 @@ var Api = (function () {
       category_source: cat.category_source, confidence: cat.confidence,
       source: source, note: text(d.note).trim().slice(0, 300)
     }, settings);
-    Repo.insert('Transactions', tx);
-    Repo.audit(source === 'telegram' ? 'telegram' : 'user', 'transaction', tx.id, 'create', null, tx);
-    return { data: slimTx(tx) };
+    Svc.insertTx(tx, source === 'telegram' ? 'telegram' : 'user');
+    return { data: slimTx(tx), notify: Svc.budgetCheckTxs([tx], source === 'telegram' ? 'notify' : 'app') };
   }
 
   // ---------------------------------------------------------------- raw inbox

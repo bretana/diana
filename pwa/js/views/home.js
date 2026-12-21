@@ -1,3 +1,4 @@
+import { bar } from './budget.js';
 import { rp, rpShort, esc, relTime } from '../format.js';
 import { bootstrap, errorText } from '../api.js';
 import { cacheGet } from '../store.js';
@@ -45,6 +46,18 @@ function syncLabel(note) {
   return `<span class="sync-dot ok"></span>updated ${relTime(note.at)}`;
 }
 
+function budgetCard(b, cats) {
+  const rows = b.budgets || [];
+  if (!rows.length) return `<a class="banner" href="#/budget">🎯 Set a budget per category to get alerts at 80% and 100%.<span class="go">›</span></a>`;
+  return `<h2 class="section">Budgets</h2><a class="card" href="#/budget" style="display:block;color:inherit;text-decoration:none">
+    ${rows.map((r) => {
+      const c = cats[r.category_id] || { icon: '•', name: r.category_id };
+      return `<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;font-size:14px">
+        <span>${esc(c.icon)} ${esc(c.name)}</span><span class="num ${r.pct >= 100 ? 'over' : r.pct >= 80 ? 'hot' : ''}">${rpShort(r.used)} / ${rpShort(r.limit)}</span></div>
+        ${bar(r.used, r.limit)}</div>`;
+    }).join('')}<div class="small muted" style="text-align:center">All budgets ›</div></a>`;
+}
+
 function view(b, note) {
   const s = b.summary;
   const p = b.period;
@@ -80,6 +93,7 @@ function view(b, note) {
     <div class="card stat hero"><div class="label">Projected spending by period end</div><div class="value num" style="font-size:22px">${rp(s.projection)}</div>
       <div class="hint">Based on your daily average. ${p.progress.remaining} days left.</div></div>
   </div>
+  ${budgetCard(b, cats)}
   <h2 class="section">Top categories</h2>
   <div class="card">${topCats}</div>
   <h2 class="section">Recent</h2>

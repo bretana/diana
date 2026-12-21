@@ -6,7 +6,7 @@ const PAGE = 100;
 
 export async function render(el, ctx, route) {
   const b = ctx.boot || await ctx.refresh(false);
-  const prevId = previousPeriodId(b.period.id);
+  const prevId = b.previous_period_id || previousPeriodId(b.period.id);
   const f = { period_id: b.period.id, account_id: '', category_id: '', status: '', q: '' };
   let items = [];
   let total = 0;

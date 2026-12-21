@@ -4,13 +4,23 @@ export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 let toastTimer;
+let alertUntil = 0;
 export function toast(msg, ms = 2600) {
+  if (Date.now() < alertUntil) return; // a budget alert is showing; don't cover it
   const el = $('#toast');
   el.textContent = msg;
   el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
+
+/** Budget alert: stays 7 s and is not replaced by ordinary toasts. */
+export function alertToast(msg) {
+  alertUntil = 0;
+  toast(msg, 7000);
+  alertUntil = Date.now() + 7000;
+}
+window.addEventListener('diana:alert', (e) => alertToast(e.detail));
 
 /** Bottom sheet. Kembalikan {el, close}. */
 export function sheet(html, { onClose } = {}) {

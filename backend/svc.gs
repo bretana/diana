@@ -61,10 +61,78 @@ var Svc = (function () {
     }, settings);
   }
 
+  // ---------------------------------------------------------------- periods (9.1)
+  function periodFor(iso) { return DianaPeriod.resolve(Repo.all('Periods'), iso, Repo.settings()); }
+
+  function currentPeriod(nowIso) {
+    var p = periodFor(nowIso);
+    p.progress = DianaPeriod.progress(p, nowIso);
+    return p;
+  }
+
+  /** Re-stamp period_id on transactions from fromIso on (after a new salary/manual period start). */
+  function repartition(fromIso) {
+    var from = DianaUtil.ms(fromIso) - 40 * 86400000;
+    Repo.all('Transactions').filter(function (t) { return DianaUtil.ms(t.occurred_at) >= from; }).forEach(function (t) {
+      var id = periodFor(t.occurred_at).id;
+      if (id !== t.period_id) Repo.update('Transactions', t.id, { period_id: id });
+    });
+  }
+
+  /** A salary transaction may start a new period (9.1). */
+  function maybeSalaryStart(tx) {
+    if (!tx || tx.category_id !== 'gaji') return null;
+    var row = DianaPeriod.salaryStart(tx, Repo.all('Periods'), Repo.settings());
+    if (!row) return null;
+    Repo.insert('Periods', row);
+    Repo.audit('system', 'period', row.id, 'salary_start', null, row);
+    repartition(row.start_at);
+    return row;
+  }
+
   function insertTx(tx, actor) {
+    tx.period_id = periodFor(tx.occurred_at).id;
     Repo.insert('Transactions', tx);
     Repo.audit(actor || 'system', 'transaction', tx.id, 'create', null, tx);
+    maybeSalaryStart(tx);
     return tx;
+  }
+
+  // ---------------------------------------------------------------- budget alerts (9.3)
+  /**
+   * Check the period's budgets after a change. New crossings are stored in AlertsSent (once per category,
+   * threshold and period); rows below their threshold are removed so they can fire again.
+   * channel 'notify' (iPhone notification from the capture reply) or 'app' (PWA banner + next digest).
+   * Returns the text of the most important new alert, or null.
+   */
+  function budgetCheck(periodId, channel) {
+    if (!periodId) return null;
+    var settings = Repo.settings();
+    var use = DianaBudget.usage(Repo.all('Transactions'), periodId, Repo.all('InstallmentCharges'));
+    var res = DianaBudget.check(use, Repo.all('Budgets'), Repo.all('AlertsSent'), periodId, settings);
+    res.clear.slice().sort(function (a, b) { return b._row - a._row; }).forEach(function (r) { Repo.removeRow('AlertsSent', r); });
+    if (!res.send.length) return null;
+    var now = DianaUtil.nowIso();
+    var cats = categoriesById();
+    var cur = periodFor(now);
+    var days = cur.id === periodId ? DianaPeriod.progress(cur, now).remaining : null;
+    var texts = res.send.map(function (a) {
+      Repo.insert('AlertsSent', { period_id: periodId, category_id: a.category_id, threshold: a.threshold, sent_at: now, channel: channel || 'app', digested_at: channel === 'notify' ? now : '' });
+      return DianaBudget.alertText(a, cats[a.category_id], days);
+    });
+    // one alert per category: the highest threshold (send[] is sorted 100 before 80)
+    var seen = {};
+    var top = res.send.filter(function (a) { if (seen[a.category_id]) return false; seen[a.category_id] = true; return true; });
+    return top.map(function (a) { return DianaBudget.alertText(a, cats[a.category_id], days); })[0] || texts[0];
+  }
+
+  /** Budget check for the periods of the given transactions; returns the first alert text. */
+  function budgetCheckTxs(txList, channel) {
+    var ids = {};
+    var text = null;
+    (txList || []).forEach(function (t) { if (t && t.period_id) ids[t.period_id] = true; });
+    Object.keys(ids).forEach(function (pid) { var x = budgetCheck(pid, channel); if (x && !text) text = x; });
+    return text;
   }
 
   /** Update a transaction with an audit row. Returns the new object. */
@@ -72,8 +140,10 @@ var Svc = (function () {
     var before = Repo.findBy('Transactions', 'id', id);
     if (!before) throw Repo.userError('not_found');
     patch.updated_at = DianaUtil.nowIso();
+    if (patch.occurred_at) patch.period_id = periodFor(patch.occurred_at).id;
     var after = Repo.update('Transactions', id, patch);
     Repo.audit(actor || 'system', 'transaction', id, action || 'update', before, after);
+    if (after.category_id === 'gaji' && before.category_id !== 'gaji') maybeSalaryStart(after);
     return after;
   }
 
@@ -174,6 +244,8 @@ var Svc = (function () {
     catCtx: catCtx, templates: templates, parseCtx: parseCtx, fullText: fullText, statusFor: statusFor,
     categorizeParse: categorizeParse, buildFromParse: buildFromParse, insertTx: insertTx, updateTx: updateTx,
     appendRaw: appendRaw, internalPatch: internalPatch, makeTopup: makeTopup, pairTransfer: pairTransfer,
-    rememberMerchant: rememberMerchant, slimTx: slimTx, slimRaw: slimRaw
+    rememberMerchant: rememberMerchant, slimTx: slimTx, slimRaw: slimRaw,
+    periodFor: periodFor, currentPeriod: currentPeriod, repartition: repartition, maybeSalaryStart: maybeSalaryStart,
+    budgetCheck: budgetCheck, budgetCheckTxs: budgetCheckTxs
   };
 })();

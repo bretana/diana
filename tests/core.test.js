@@ -225,3 +225,81 @@ test('context: service, merchant and category from the text', () => {
   assert.equal(DianaMatch.contextInfo('Grab', 'GrabBike Rp15.000').category_id, 'transport');
   assert.equal(DianaMatch.contextInfo('Tokopedia', 'Pembayaran Rp99.000').category_id, null);
 });
+
+// ---------------------------------------------------------------- Phase 2: periods, budgets, health
+{
+  const { loadCore } = require('../tools/gas-mock');
+  const c = loadCore();
+  const S = { salary_window_start_day: '20', payday_fallback_day: '25', alert_thresholds: '80,100', silence_days: '4' };
+
+  test('period: fallback 25th; salary on the 23rd starts the period early; salary after the 25th does not', () => {
+    const P = c.DianaPeriod;
+    assert.equal(P.resolve([], '2026-12-22T10:00:00+07:00', S).label, '25 Nov – 24 Dec');
+    const sal = { id: 't1', category_id: 'gaji', direction: 'in', status: 'confirmed', occurred_at: '2026-12-23T09:00:00+07:00' };
+    const row = P.salaryStart(sal, [], S);
+    assert.equal(row.start_reason, 'salary_detected');
+    assert.equal(P.resolve([row], '2026-12-23T10:00:00+07:00', S).label, '23 Dec – 24 Jan');
+    assert.equal(P.resolve([row], '2026-12-22T10:00:00+07:00', S).label, '25 Nov – 23 Dec'); // ends 23 Dec 08:59
+    // a second salary in the same window does not start another period
+    assert.equal(P.salaryStart(Object.assign({}, sal, { id: 't2', occurred_at: '2026-12-24T09:00:00+07:00' }), [row], S), null);
+    // salary on the 26th: period already started on the 25th
+    assert.equal(P.salaryStart(Object.assign({}, sal, { occurred_at: '2026-12-26T09:00:00+07:00' }), [], S), null);
+    // salary on the 19th: outside the window
+    assert.equal(P.salaryStart(Object.assign({}, sal, { occurred_at: '2026-12-19T09:00:00+07:00' }), [], S), null);
+    // a manual start mid-month is an extra boundary
+    const man = { start_at: '2026-12-10T00:00:00+07:00', start_reason: 'manual' };
+    assert.equal(P.resolve([man], '2026-12-12T10:00:00+07:00', S).label, '10 Dec – 24 Dec');
+    assert.equal(P.previousOf([man], P.resolve([man], '2026-12-12T10:00:00+07:00', S), S).label, '25 Nov – 9 Dec');
+  });
+
+  test('budget: usage counts expense + fee − refund; transfers, void and pending excluded', () => {
+    const B = c.DianaBudget;
+    const t = (o) => Object.assign({ period_id: 'P', status: 'confirmed', direction: 'out', type: 'expense', category_id: 'makan' }, o);
+    const use = B.usage([
+      t({ amount: 100000 }), t({ amount: 5000, type: 'fee', category_id: 'biaya_bank' }),
+      t({ amount: 20000, direction: 'in', type: 'refund' }), t({ amount: 50000, type: 'transfer_internal', category_id: 'transfer_internal' }),
+      t({ amount: 70000, status: 'void' }), t({ amount: 9000, status: 'pending' }), t({ amount: 30000, status: 'needs_review' }),
+      t({ amount: 999, period_id: 'Q' })
+    ], 'P', [{ period_id: 'P', category_id: 'cicilan', amount: 250000 }]);
+    assert.equal(use.by_category.makan, 110000);
+    assert.equal(use.by_category.biaya_bank, 5000);
+    assert.equal(use.by_category.cicilan, 250000);
+    assert.equal(use.uncategorised, 30000);
+    assert.equal(use.total, 365000);
+  });
+
+  test('budget alerts: 80% and 100% once per period; cleared when usage drops; texts', () => {
+    const B = c.DianaBudget;
+    const budgets = [{ category_id: 'bensin', limit: 1000000, active: true }];
+    let r = B.check({ by_category: { bensin: 800000 } }, budgets, [], 'P', S);
+    assert.deepEqual([...r.send.map(a => a.threshold)], [80]);
+    const sent = [{ period_id: 'P', category_id: 'bensin', threshold: 80, _row: 2 }];
+    assert.equal(B.check({ by_category: { bensin: 850000 } }, budgets, sent, 'P', S).send.length, 0);
+    r = B.check({ by_category: { bensin: 1150000 } }, budgets, sent, 'P', S);
+    assert.deepEqual([...r.send.map(a => a.threshold)], [100]);
+    r = B.check({ by_category: { bensin: 500000 } }, budgets, sent, 'P', S);
+    assert.equal(r.clear.length, 1);
+    assert.equal(B.alertText({ category_id: 'bensin', threshold: 80, used: 800000, limit: 1000000 }, { name: 'Fuel', icon: '⛽' }, 9),
+      '⛽ Fuel 80%: Rp800K of Rp1M. Rp200K left for 9 days.');
+    assert.equal(B.alertText({ category_id: 'makan', threshold: 100, used: 2150000, limit: 2000000 }, { name: 'Food', icon: '🍜' }, 3),
+      '🚨 Food over budget by Rp150K (Rp2.15M / Rp2M).');
+  });
+
+  test('health: usually-active app silent for 4+ days is red; failures make yellow/red', () => {
+    const H = c.DianaHealth;
+    const now = '2026-12-22T12:00:00+07:00';
+    const day = (d) => new Date(Date.parse(now) - d * 86400000).toISOString();
+    const raws = [];
+    for (let i = 5; i < 20; i++) raws.push({ source_app: 'myBCA', received_at: day(i), parse_status: 'parsed' });
+    raws.push({ source_app: 'OVO', received_at: day(1), parse_status: 'failed' });
+    const apps = H.apps(['myBCA', 'OVO', 'Kredivo'], raws, now, S);
+    const by = Object.fromEntries(apps.map(a => [a.app, a]));
+    assert.equal(by.myBCA.status, 'red');
+    assert.equal(by.OVO.status, 'yellow');
+    assert.equal(by.Kredivo.status, 'grey');
+    const text = H.digest({ review: 2, failed24: ['OVO'], health: apps, alerts: [] }, S);
+    assert.match(text, /2 transactions to review/);
+    assert.match(text, /No notifications from myBCA for 5 days/);
+    assert.equal(H.digest({ review: 0, failed24: [], health: [], alerts: [] }, S), null);
+  });
+}

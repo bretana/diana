@@ -59,6 +59,7 @@ var Telegram = (function () {
     var acc = accounts.filter(function (a) { return a.id === tx.account_id; })[0];
     var line = '✓ ' + DianaUtil.formatRp(tx.amount) + ' · ' + parsed.description + ' · ' + (cat ? cat.icon + ' ' + cat.name : tx.category_id) + ' (' + (acc ? acc.name : tx.account_id) + ')';
     if (tx.status === 'needs_review') line += '\nNot sure about the category, check the Review tab in Diana.';
+    if (res.notify) line += '\n\n' + res.notify;
     return line;
   }
 

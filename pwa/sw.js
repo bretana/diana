@@ -1,11 +1,11 @@
 /* Diana service worker: cache app shell agar bisa dibuka offline.
  * Request API (script.google.com) tidak disentuh. Antrean tulis offline = Fase 4. */
-const VERSION = 'diana-shell-v6';
+const VERSION = 'diana-shell-v7';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/api.js', 'js/store.js', 'js/pin.js', 'js/ui.js', 'js/format.js',
   'js/views/home.js', 'js/views/txlist.js', 'js/views/add.js', 'js/views/raw.js', 'js/views/more.js',
-  'js/views/accounts.js', 'js/views/setup.js', 'js/views/soon.js', 'js/views/checklist.js',
+  'js/views/accounts.js', 'js/views/setup.js', 'js/views/budget.js', 'js/views/health.js', 'js/views/checklist.js',
   'js/views/review.js', 'js/views/parser.js', 'js/views/rules.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'
 ];

@@ -47,6 +47,13 @@ var Capture = (function () {
     sweep(E);
     var notify = processRaw(raw, E);
     Repo.insert('RawNotifications', raw);
+    // 8.8 / 9.3: a budget alert outranks everything else in the single notify text
+    var tx = raw.transaction_id ? Repo.findBy('Transactions', 'id', raw.transaction_id) : null;
+    // an uncertain tx (needs review) may still become a top-up/transfer seconds later (e.g. myBCA "You spent"
+    // before GoPay's "Top up … udah masuk"), so its alert waits for the app banner / digest instead of the iPhone
+    var sure = tx && tx.status !== 'needs_review' && tx.status !== 'possible_duplicate';
+    var alert = Svc.budgetCheckTxs([tx, { period_id: Svc.periodFor(E.now).id }], sure ? 'notify' : 'app');
+    if (alert && sure) notify = alert;
     return { data: { raw_id: raw.id, parse_status: raw.parse_status, transaction_id: raw.transaction_id || null }, notify: notify };
   }
 

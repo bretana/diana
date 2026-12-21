@@ -5,6 +5,12 @@
 var TxEdit = (function () {
   var TYPES = ['expense', 'income', 'transfer_internal', 'refund', 'cashback', 'reimbursement', 'fee', 'adjustment'];
 
+  /** Attach a budget alert (PWA banner, queued for the digest) for the periods these transactions touch. */
+  function withAlert(res, txs) {
+    res.notify = Svc.budgetCheckTxs(txs, 'app');
+    return res;
+  }
+
   function must(id) {
     var t = Repo.findBy('Transactions', 'id', String(id || ''));
     if (!t) throw Repo.userError('not_found');
@@ -46,7 +52,7 @@ var TxEdit = (function () {
       if (!Svc.accountById(d.to_account_id) || d.to_account_id === t.account_id) throw Repo.userError('invalid_account');
       if (t.direction !== 'out' || t.linked_id) throw Repo.userError('cannot_link');
       var res = Svc.makeTopup(t, d.to_account_id, { source: 'manual', actor: 'user', note: 'Marked as top-up in Review' });
-      return { data: Svc.slimTx(res.out) };
+      return withAlert({ data: Svc.slimTx(res.out) }, [t, res.out]);
     }
     if (d.category_id !== undefined) {
       var cat = cats[d.category_id];
@@ -74,7 +80,6 @@ var TxEdit = (function () {
       var iso = DianaUtil.normalizeIso(d.occurred_at);
       if (!iso) throw Repo.userError('invalid_date');
       patch.occurred_at = iso;
-      patch.period_id = DianaPeriod.fallbackFor(iso, DianaUtil.toInt(Repo.settings().payday_fallback_day, 25)).id;
     }
     if (d.note !== undefined) patch.note = Svc.text(d.note).trim().slice(0, 300);
     if (d.exclude_from_avg !== undefined) patch.exclude_from_avg = !!d.exclude_from_avg;
@@ -91,7 +96,7 @@ var TxEdit = (function () {
     if (d.category_id !== undefined && remember && cats[d.category_id].kind !== 'system') {
       Svc.rememberMerchant(after.merchant_norm, d.category_id, after.account_id);
     }
-    return { data: Svc.slimTx(after) };
+    return withAlert({ data: Svc.slimTx(after) }, [t, after]);
   }
 
   /** Soft delete (stays in the sheet and AuditLog). Split parts go with their parent. */
@@ -100,7 +105,7 @@ var TxEdit = (function () {
     var after = t.status === 'void' ? t : Svc.updateTx(t.id, { status: 'void' }, 'user', 'void');
     Repo.all('Transactions').filter(function (x) { return x.split_parent_id === t.id && x.status !== 'void'; })
       .forEach(function (x) { Svc.updateTx(x.id, { status: 'void' }, 'user', 'void'); });
-    return { data: Svc.slimTx(after) };
+    return withAlert({ data: Svc.slimTx(after) }, [t]);
   }
 
   /** d: { id, parts: [{ amount, category_id, note? }] } — sum must equal the total. Parent becomes void. */
@@ -131,7 +136,7 @@ var TxEdit = (function () {
       }, settings), 'user');
     });
     Svc.updateTx(t.id, { status: 'void', note: (t.note ? t.note + ' · ' : '') + 'split into ' + parts.length }, 'user', 'split');
-    return { data: created.map(Svc.slimTx) };
+    return withAlert({ data: created.map(Svc.slimTx) }, [t].concat(created));
   }
 
   /** "It's a duplicate": void this tx and move its notifications to the other one. d: { id, into_id? } */
@@ -143,7 +148,7 @@ var TxEdit = (function () {
     DianaUtil.splitList(t.raw_ids).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
     Svc.updateTx(into.id, { raw_ids: ids.join(',') }, 'user', 'merge_in');
     var after = Svc.updateTx(t.id, { status: 'void', linked_id: into.id }, 'user', 'merge');
-    return { data: Svc.slimTx(after) };
+    return withAlert({ data: Svc.slimTx(after) }, [t, into]);
   }
 
   /**
@@ -153,7 +158,7 @@ var TxEdit = (function () {
     var t = must(d.id);
     if (t.status === 'possible_duplicate') {
       var after = Svc.updateTx(t.id, { status: Svc.statusFor(t.confidence || 0), linked_id: '' }, 'user', 'keep_both');
-      return { data: Svc.slimTx(after) };
+      return withAlert({ data: Svc.slimTx(after) }, [t]);
     }
     var merged = Repo.all('AuditLog').some(function (a) { return a.entity_id === t.id && a.action === 'merge'; });
     if (t.status !== 'void' || !merged || !t.linked_id) throw Repo.userError('not_merged');
@@ -164,7 +169,7 @@ var TxEdit = (function () {
       Svc.updateTx(into.id, { raw_ids: keep.join(',') }, 'user', 'unmerge_out');
     }
     var restored = Svc.updateTx(t.id, { status: 'needs_review', linked_id: '' }, 'user', 'unmerge');
-    return { data: Svc.slimTx(restored) };
+    return withAlert({ data: Svc.slimTx(restored) }, [t]);
   }
 
   /**
@@ -182,7 +187,7 @@ var TxEdit = (function () {
       var fee = out.amount - inn.amount;
       if (fee < 0) throw Repo.userError('invalid_link');
       var r = Svc.pairTransfer(a, b, fee, 'user');
-      return { data: [Svc.slimTx(r.a), Svc.slimTx(r.b)] };
+      return withAlert({ data: [Svc.slimTx(r.a), Svc.slimTx(r.b)] }, [r.a, r.b]);
     }
     if (as !== 'refund' && as !== 'reimbursement') throw Repo.userError('invalid_link');
     var inTx = a.direction === 'in' ? a : b, orig = a.direction === 'in' ? b : a;
@@ -191,7 +196,7 @@ var TxEdit = (function () {
       type: as, linked_id: orig.id, category_id: orig.category_id, category_source: 'user', confidence: 1,
       status: inTx.status === 'pending' ? 'pending' : 'confirmed'
     }, 'user', 'link_' + as);
-    return { data: [Svc.slimTx(after), Svc.slimTx(orig)] };
+    return withAlert({ data: [Svc.slimTx(after), Svc.slimTx(orig)] }, [after, orig]);
   }
 
   /** Review inbox (14.5). Runs the time-based sweep first (pending timeout, unmatched contexts). */

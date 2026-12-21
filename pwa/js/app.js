@@ -9,14 +9,15 @@ import * as raw from './views/raw.js';
 import * as more from './views/more.js';
 import * as accounts from './views/accounts.js';
 import * as setup from './views/setup.js';
-import * as soon from './views/soon.js';
+import * as budget from './views/budget.js';
+import * as health from './views/health.js';
 import * as review from './views/review.js';
 import * as parser from './views/parser.js';
 import * as rules from './views/rules.js';
 
 const ROUTES = {
   home: home, tx: txlist, add: add, raw: raw, more: more, accounts: accounts, setup: setup,
-  review: review, budget: soon, health: soon, parser: parser, rules: rules
+  review: review, budget: budget, health: health, parser: parser, rules: rules
 };
 const TABS = { home: 'home', tx: 'tx', review: 'review', budget: 'budget', more: 'more', raw: 'more', accounts: 'more', health: 'more', parser: 'more', rules: 'more' };
 
@@ -68,6 +69,7 @@ async function render() {
   tabbar.hidden = name === 'setup' || name === 'add';
   $$('a', tabbar).forEach((a) => a.classList.toggle('active', a.dataset.tab === TABS[name]));
   const seq = ++renderSeq;
+  $$('.sheet-back').forEach((x) => x.remove()); // a sheet belongs to the screen that opened it
   appEl.innerHTML = '';
   window.scrollTo(0, 0);
   try {

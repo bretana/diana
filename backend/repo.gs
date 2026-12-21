@@ -62,6 +62,16 @@ var Repo = (function () {
     if (headers_[table]) return headers_[table];
     var sh = sheet(table);
     var h = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(String);
+    // light migration: append schema columns the sheet doesn't have yet (same as setup(), but automatic)
+    if (h.join('') && DianaSchema.tables[table]) {
+      var missing = DianaSchema.columnNames(table).filter(function (c) { return h.indexOf(c) < 0; });
+      if (missing.length) {
+        var at = h.length + 1;
+        sh.getRange(1, at, sh.getMaxRows(), missing.length).setNumberFormat('@');
+        sh.getRange(1, at, 1, missing.length).setValues([missing]).setFontWeight('bold');
+        h = h.concat(missing);
+      }
+    }
     headers_[table] = h;
     return h;
   }
@@ -128,6 +138,11 @@ var Repo = (function () {
     keyField = keyField || 'id';
     var current = findBy(table, keyField, keyValue);
     if (!current) throw userError('not_found');
+    return updateRow(table, current, patch);
+  }
+
+  /** Patch a row object previously read with all() (uses its _row; for tables without an id). */
+  function updateRow(table, current, patch) {
     var next = {};
     for (var k in current) next[k] = current[k];
     for (var p in patch) next[p] = patch[p];
@@ -144,6 +159,13 @@ var Repo = (function () {
     sheet(table).deleteRow(current._row);
     delete cache_[table];
     return current;
+  }
+
+  /** Delete a row object previously read with all()/tail() (uses its _row). */
+  function removeRow(table, row) {
+    if (!row || !row._row) return;
+    sheet(table).deleteRow(row._row);
+    delete cache_[table];
   }
 
   function newId(prefix) {
@@ -210,7 +232,7 @@ var Repo = (function () {
   function resetRequestCache() { cache_ = {}; headers_ = {}; }
 
   return {
-    all: all, tail: tail, insert: insert, update: update, remove: remove, findBy: findBy, newId: newId,
+    all: all, tail: tail, insert: insert, update: update, updateRow: updateRow, remove: remove, removeRow: removeRow, findBy: findBy, newId: newId,
     settings: settings, setSetting: setSetting, audit: audit, logError: logError, sha256Hex: sha256Hex,
     readCacheGet: readCacheGet, readCachePut: readCachePut, readCacheBust: readCacheBust,
     resetRequestCache: resetRequestCache, userError: userError, strip: strip,
