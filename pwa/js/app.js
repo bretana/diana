@@ -10,12 +10,15 @@ import * as more from './views/more.js';
 import * as accounts from './views/accounts.js';
 import * as setup from './views/setup.js';
 import * as soon from './views/soon.js';
+import * as review from './views/review.js';
+import * as parser from './views/parser.js';
+import * as rules from './views/rules.js';
 
 const ROUTES = {
   home: home, tx: txlist, add: add, raw: raw, more: more, accounts: accounts, setup: setup,
-  review: soon, budget: soon, health: soon, parser: soon
+  review: review, budget: soon, health: soon, parser: parser, rules: rules
 };
-const TABS = { home: 'home', tx: 'tx', review: 'review', budget: 'budget', more: 'more', raw: 'more', accounts: 'more', health: 'more', parser: 'more' };
+const TABS = { home: 'home', tx: 'tx', review: 'review', budget: 'budget', more: 'more', raw: 'more', accounts: 'more', health: 'more', parser: 'more', rules: 'more' };
 
 const state = {
   boot: null,
@@ -160,4 +163,9 @@ async function start() {
 }
 
 window.addEventListener('diana:toast', (e) => toast(e.detail));
+// an edit happened (detail sheet, review, parser lab): refresh data, then redraw the screen (Review keeps its own state)
+window.addEventListener('diana:changed', async () => {
+  try { await ctx.refresh(true); } catch { /* shown on next render */ }
+  if (currentRoute().name !== 'review') render();
+});
 start();

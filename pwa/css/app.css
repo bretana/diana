@@ -179,3 +179,14 @@ pre.raw { white-space: pre-wrap; word-break: break-word; background: var(--surfa
 .sync-dot.ok { background: var(--gold); }
 .sync-dot.err { background: var(--out); }
 .lock-logo { width: 72px; height: 72px; border-radius: 18px; margin-bottom: 14px; box-shadow: var(--shadow); }
+
+/* Phase 1: detail editing, review cards, parser lab */
+.check { display: flex; gap: 8px; align-items: center; font-size: 14px; margin: 10px 4px 14px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+.warn-card { border: 1px solid var(--gold); margin-top: 10px; }
+.review-card .amount-display { margin: 8px 0 4px; }
+.review-card .q { font-weight: 600; margin: 16px 0 10px; }
+.review-card pre.raw { white-space: pre-wrap; }
+.split-line { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; margin-bottom: 8px; }
+.amount-display.in { color: var(--in); } .amount-display.out { color: var(--text); } .amount-display.transfer { color: var(--muted); }

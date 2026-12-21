@@ -16,7 +16,14 @@ const MESSAGES = {
   bad_response: 'Unexpected response from the server.',
   invalid_category: 'Invalid category.',
   invalid_account: 'Invalid account.',
-  invalid_balance: 'Invalid balance.'
+  invalid_balance: 'Invalid balance.',
+  not_found: 'Not found (maybe already changed). Pull to refresh.',
+  tx_void: 'This transaction is void.',
+  cannot_link: 'This transaction is already linked.',
+  invalid_date: 'Invalid date.',
+  invalid_regex: 'The regex is not valid.',
+  invalid_merge: 'Can\'t merge these two.',
+  not_merged: 'This transaction was not merged.'
 };
 export const errorText = (e) => MESSAGES[e?.code] || e?.code || String(e);
 

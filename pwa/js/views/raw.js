@@ -1,6 +1,7 @@
 import { call, errorText } from '../api.js';
 import { esc, fullDate, rp } from '../format.js';
-import { $, sheet } from '../ui.js';
+import { $, sheet, toast, changed } from '../ui.js';
+import { call as api } from '../api.js';
 
 const STATUSES = [
   ['', 'All'], ['parsed', 'Parsed'], ['failed', 'Failed'], ['context_only', 'Context'],
@@ -16,7 +17,7 @@ export async function render(el, ctx, route) {
   el.innerHTML = `
     <a href="#/more" class="btn ghost" style="width:auto;padding-left:0">‹ More</a>
     <h1 class="page-title">Raw Inbox</h1>
-    <p class="page-sub">Every notification the Shortcut sent, including ignored ones. Source material for parser templates in Phase 1.</p>
+    <p class="page-sub">Every notification the Shortcut sent, including ignored ones. Build parser templates from these in Parser Lab.</p>
     <div class="chips scroll" id="st"></div>
     <div id="list" style="margin-top:12px"><div class="empty">Loading…</div></div>`;
 
@@ -57,7 +58,7 @@ export async function render(el, ctx, route) {
     const r = id && items.find((x) => x.id === id);
     if (!r) return;
     const pr = r.parse_result || {};
-    sheet(`<h3>${esc(r.source_app)}</h3>
+    const s = sheet(`<h3>${esc(r.source_app)}</h3>
       <dl class="kv">
         <dt>Received</dt><dd>${esc(fullDate(r.received_at))}</dd>
         <dt>Status</dt><dd>${esc(LABEL[r.parse_status] || r.parse_status)}${pr.reason ? ' · ' + esc(pr.reason) : ''}</dd>
@@ -71,7 +72,18 @@ export async function render(el, ctx, route) {
       ${r.subtitle ? `<div class="small muted" style="margin-top:8px">Subtitle</div><pre class="raw">${esc(r.subtitle)}</pre>` : ''}
       <div class="small muted" style="margin-top:8px">Body</div><pre class="raw">${esc(r.body)}</pre>
       <details style="margin-top:10px"><summary class="small muted">Parser result (JSON)</summary><pre class="raw">${esc(JSON.stringify(pr, null, 2))}</pre></details>
+      <div class="btn-row">${r.transaction_id ? '' : '<button class="btn secondary" id="rp">Re-parse</button>'}<button class="btn secondary" id="tpl">Make template</button></div>
       <div class="btn-row"><button class="btn secondary" data-close>Close</button></div>`);
+    $('#tpl', s.el).addEventListener('click', () => {
+      sessionStorage.setItem('diana.parserDraft', JSON.stringify({ source_app: r.source_app, body: [r.title, r.body].filter(Boolean).join('\n') }));
+      s.close();
+      location.hash = '#/parser';
+    });
+    const rp = $('#rp', s.el);
+    if (rp) rp.addEventListener('click', async () => {
+      try { const res = await api('raw.reparse', { id: r.id }); s.close(); changed('Now: ' + (res.items[0]?.after || '?')); load(); }
+      catch (e) { toast(errorText(e)); }
+    });
   });
 
   paintChips();

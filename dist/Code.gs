@@ -2459,7 +2459,13 @@ var Svc = (function () {
       note: opts.note || ''
     }, settings);
     insertTx(inTx, opts.actor);
-    var out = updateTx(outTx.id, internalPatch({ status: 'confirmed', linked_id: inTx.id }), opts.actor, 'topup_pair');
+    var to = accountById(toAccountId);
+    var outPatch = internalPatch({ status: 'confirmed', linked_id: inTx.id });
+    if (!outTx.merchant_raw || DianaCategorize.isGenericMerchant(outTx.merchant_norm)) {
+      outPatch.merchant_raw = 'Top-up to ' + (to ? to.name : toAccountId);
+      outPatch.merchant_norm = DianaUtil.normalizeMerchant(outPatch.merchant_raw);
+    }
+    var out = updateTx(outTx.id, outPatch, opts.actor, 'topup_pair');
     if (opts.feeTx) updateTx(opts.feeTx.id, { linked_id: outTx.id }, opts.actor, 'topup_fee_link');
     return { out: out, in: inTx };
   }
