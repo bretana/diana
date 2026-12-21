@@ -39,7 +39,16 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   of the same account (same direction + amount, ≤3 min) is linked to it (raw `duplicate`, raw_ids appended) instead
   of doubling. Reason: BCA "Financial Diary" arrives in both myBCA and mBCA. Owner confirmed "IDR 50.00" = Rp50
   (BCA writes decimals with "."). The extra Rp50 row (myBCA copy, 21 Dec 21:39) and the Rp1,000 test transaction were set to status `void` in the sheet (2026-12-21).
-- Not yet: Phase 0 acceptance on the real iPhone (real notifications from ≥3 apps reach Raw Inbox).
+- Lock fix live (Web App Version 5, 2026-12-21): on 21 Dec 22:05 one capture hung >5 min holding the script lock and
+  the other captures (BCA + OVO top-up) failed with `busy` after 10 s and were LOST. Now a capture waits 25 s, and if
+  the lock is still busy it is saved as `queued` (logged as `lock_busy` in Errors) and processed by the next capture.
+  Root cause of the hang is unknown; watch Errors for `lock_busy` and Executions for long-running doPost.
+- Phase 0 acceptance: ≥3 apps ✅ (myBCA, mBCA, OVO top-up fee notice), manual entry ✅, Telegram ✅, no secrets ✅
+  (checked repo + history). Still open: owner's PIN test, then owner confirms.
+- Real notification texts seen (for Phase 1 templates): BCA "Financial Diary" in both apps — myBCA "You spent IDR
+  50,000.00 at Payment." (generic parser fails: no direction word), mBCA "Financial Diary: Pengeluaran sebesar IDR
+  50,000.00 di kategori Pembayaran." OVO "Rp1.000 telah dipotong dari OVO Cash untuk biaya top up dari Bank BCA"
+  (parsed as transfer_internal; should be a fee). OVO sent no notice for the top-up amount itself.
 - Driving the iPhone via iPhone Mirroring: the Shortcuts editor cannot be scrolled (wheel ignored, drags reorder
   actions); work top-down and let the owner do steps far down a long shortcut. The owner taps iOS permission prompts.
 - Do not start Phase 1 before Phase 0 acceptance passes and the owner confirms.
