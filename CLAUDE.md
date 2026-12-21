@@ -92,6 +92,10 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   every capture/digest; writes also use the table cache, and `Repo.updateRow/verified` re-reads the single row before
   writing (reloads the table if it differs, so manual edits / shifted rows are safe); the PWA reuses answers < 20 s
   old, prefetches each key at most once a minute, and after an edit only Home + the current screen re-fetch. SW v10.
+  Measured floor (2026-12-22, from Chrome, request rejected before any work): 1.4–2.2 s per Apps Script Web App
+  round trip. That is Google's overhead and cannot be reduced on Apps Script; the app hides it by painting cached data
+  first. "Native-fast" fresh data would need moving the API off Apps Script (e.g. Cloudflare Workers + D1, free tier)
+  — offered to the owner, not decided.
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's
