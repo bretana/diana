@@ -61,8 +61,12 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   notice, Review offers "Top-up to my own account". Write lock waits 25 s + `queued` fallback (PRD said 10 s).
 - 21 Dec data fixed on 2026-12-22 with the new tools: the two failed myBCA notices re-parsed and merged; BCA Rp50,000
   and Rp10,000 → transfers to OVO (OVO in rows added); OVO Rp1,000 → fee / Bank Fees; Rp50 → Transfers to People.
-- Phase 1 acceptance still to do on the iPhone: a BCA payment recorded once (mBCA + myBCA); a BCA → GoPay top-up
-  recorded as an internal transfer (GoPay's real top-up text is not known yet; may need a template from the Raw Inbox).
+- Phase 1 acceptance on the iPhone (22 Dec): BCA payment recorded once (mBCA + myBCA) ✅. BCA → GoPay top-up: real
+  texts myBCA "You spent IDR 11,000.00 at Shopping.", mBCA "… di kategori Belanja.", GoPay "Top up Rp10.000 via BCA
+  Mobile banking udah masuk." The generic parser read GoPay as `out`; fixed with template `tpl_gopay_topup_in`
+  (Web App Version 7) and the row re-parsed: BCA 11,000 ↔ GoPay 10,000 transfer pair + Rp1,000 Bank Fees ✅.
+  Open: owner reported the Review screen "can't review" — server review.list is fine (1 item, ~3 s); waiting for a
+  screenshot / description from the owner.
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's
