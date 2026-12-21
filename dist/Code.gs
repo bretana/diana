@@ -2183,6 +2183,9 @@ function doPost(e) {
       try { data = JSON.parse(data); } catch (e2) { data = null; }
     }
     if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
+    // the 21:00 "Diana Review Harian" automation reuses the Diana Capture shortcut (which holds the URL + key):
+    // it sends {kind: "digest"} as the capture input
+    if (action === 'capture' && data.kind === 'digest') { action = 'digest'; route = ROUTES_.digest; }
     // every request uses the table cache (writes verify each row before changing it); Refresh (fresh:true) bypasses it
     Repo.setTableCache(!data.fresh);
     var result = route.write ? withLock_(function () { return route.fn(data); }, route.onBusy && function () {

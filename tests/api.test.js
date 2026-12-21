@@ -615,3 +615,12 @@ test('speed: rows shifted by a manual delete -> the write still lands on the rig
   const items = gas.call('tx.list', { fresh: true }).data.items;
   assert.deepEqual(items.map(t => [t.merchant_raw, t.note]), [['SECOND', 'hello']]);
 });
+
+test('digest via the Diana Capture shortcut: capture with {kind: "digest"} runs the digest, stores no raw', () => {
+  const gas = fresh();
+  const before = gas.call('raw.list', {}).data;
+  const r = gas.post({ key: gas.key, action: 'capture', data: JSON.stringify({ kind: 'digest', received_at: new Date().toISOString() }) });
+  assert.equal(r.ok, true);
+  assert.ok(r.data && typeof r.data.lines === 'number');
+  assert.deepEqual(gas.call('raw.list', {}).data, before);
+});

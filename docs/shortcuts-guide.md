@@ -112,8 +112,11 @@ dan tidak ada notifikasi yang muncul).
 
 | Nama | Trigger | Aksi |
 |---|---|---|
-| Diana Review Harian | **Time of Day** 21:00, Daily, Run Immediately | Get Contents of URL (POST JSON: `key`, `action`=`digest`, `data`={}) → Get Dictionary Value `notify` → If has any value → Show Notification |
-| Diana Mingguan | **Time of Day** 19:00, Weekly: Minggu, Run Immediately | sama, `data` = Dictionary `weekly` = Boolean **true** |
+| Diana Review Harian | **Time of Day** 21:00, Daily, Run Immediately | **Dictionary** {`kind` · Text · `digest`} → **Run Shortcut** Diana Capture, Input: *Dictionary* |
+
+Diana Capture sudah memegang URL + API key dan menampilkan balasan `notify` sebagai notifikasi, jadi
+automation ini tidak perlu key sendiri. Ringkasan mingguan ikut otomatis di digest pada `reconcile_day`
+(default Minggu); automation "Diana Mingguan" terpisah tidak diperlukan.
 
 ---
 
