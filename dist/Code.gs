@@ -927,7 +927,7 @@ var DianaTelegram = (function () {
  * field_map_json maps a field to a capture group number: { amount: 1, merchant: 2, bank_category: 2,
  * topup_from: 2, balance: 3 }. The regex runs case-insensitively on "title \n subtitle \n body".
  *
- * BUILTINS are written from REAL notification texts seen in the Raw Inbox (21 Dec 2026), never invented.
+ * BUILTINS are written from REAL notification texts seen in the Raw Inbox (21–22 Dec 2026), never invented.
  * A row in the ParserTemplates tab with the same id overrides a builtin (e.g. active=false switches it off).
  */
 var DianaTemplates = (function () {
@@ -952,6 +952,13 @@ var DianaTemplates = (function () {
       match_regex: 'Rp\\s?([0-9][0-9.,]*) telah dipotong dari OVO Cash untuk biaya top up dari Bank (\\w+)',
       field_map_json: { amount: 1, topup_from: 2 }, direction: 'out', type_hint: 'fee', account_id: 'ovo',
       priority: 10, active: true, sample_text: 'Rp1.000 telah dipotong dari OVO Cash untuk biaya top up dari Bank BCA'
+    },
+    {
+      // GoPay (22 Dec 2026): "Top up Rp10.000 via BCA Mobile banking udah masuk."  -> money INTO GoPay
+      id: 'tpl_gopay_topup_in', source_app: 'GoPay', name: 'GoPay top-up received',
+      match_regex: 'Top up Rp\\s?([0-9][0-9.,]*) via (.+?) (?:udah|sudah|telah) masuk',
+      field_map_json: { amount: 1, merchant: 2 }, direction: 'in', type_hint: 'transfer_internal', account_id: 'gopay',
+      priority: 10, active: true, sample_text: 'Top up Rp10.000 via BCA Mobile banking udah masuk.'
     }
   ];
 

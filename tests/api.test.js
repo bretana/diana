@@ -477,3 +477,22 @@ test('Parser Lab: template upsert/test, rules, reparse failed raws', () => {
   assert.equal(gas.call('rule.delete', { kind: 'keyword', key: 'NETFLIX' }).ok, true);
   assert.equal(gas.call('rule.delete', { kind: 'keyword', key: 'NETFLIX' }).error, 'not_found');
 });
+
+test('real BCA -> GoPay top-up (22 Dec): BCA Rp11,000 out + GoPay Rp10,000 in -> transfer pair + Rp1,000 fee', () => {
+  const gas = fresh();
+  cap(gas, 0, { source_app: 'myBCA', title: 'Financial Diary', body: 'You spent IDR 11,000.00 at Shopping.' });
+  cap(gas, 0, { source_app: 'mBCA', title: 'BCA mobile', body: 'Financial Diary: Pengeluaran sebesar IDR 11,000.00 di kategori Belanja.' });
+  cap(gas, 0, { source_app: 'GoPay', title: 'GoPay', body: 'Top up Rp10.000 via BCA Mobile banking udah masuk.' });
+  const items = txs(gas);
+  const gp = items.find(t => t.account_id === 'gopay');
+  assert.equal(gp.direction, 'in');
+  assert.equal(gp.amount, 10000);
+  assert.equal(gp.type, 'transfer_internal');
+  const bca = items.find(t => t.account_id === 'bca' && t.type !== 'fee');
+  assert.equal(bca.type, 'transfer_internal');
+  assert.equal(bca.linked_id, gp.id);
+  const fee = items.find(t => t.type === 'fee');
+  assert.equal(fee.amount, 1000);
+  assert.equal(fee.account_id, 'bca');
+  assert.equal(gas.call('bootstrap', { fresh: true }).data.summary.out, 1000);
+});
