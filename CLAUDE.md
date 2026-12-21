@@ -58,7 +58,8 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   mBCA "Pengeluaran sebesar IDR … di kategori …", OVO "… biaya top up dari Bank X"), `core/match.js` (8.3–8.6),
   `core/review.js`, `capture.gs`, `svc.gs`, `txedit.gs`. PWA: Review, editable detail, Parser Lab, Rules (SW v6).
   Owner decisions: OVO top-up fee notice pairs the bank `out` as a transfer to OVO (+ fee = Bank Fees); without a
-  notice, Review offers "Top-up to my own account". Write lock waits 25 s + `queued` fallback (PRD said 10 s).
+  notice, Review offers "Top-up to my own account". Write lock waits 10 s + `queued` fallback (was 25 s; owner switched back to 10 s on 2026-12-22, Version 11).
+  App timeout: reads 10 s (cached data stays shown), writes 20 s (avoid double saves on retry).
 - 21 Dec data fixed on 2026-12-22 with the new tools: the two failed myBCA notices re-parsed and merged; BCA Rp50,000
   and Rp10,000 → transfers to OVO (OVO in rows added); OVO Rp1,000 → fee / Bank Fees; Rp50 → Transfers to People.
 - Phase 1 acceptance on the iPhone (22 Dec): BCA payment recorded once (mBCA + myBCA) ✅. BCA → GoPay top-up: real

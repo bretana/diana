@@ -89,7 +89,7 @@ var ROUTES_ = {
   'settings.update': { write: true, fn: function (d) { return Api.settingsUpdate(d); } }
 };
 
-var LOCK_WAIT_MS_ = 25000;
+var LOCK_WAIT_MS_ = 10000; // PRD: 10 s (owner, 2026-12-22); capture falls back to `queued`
 
 /** Run fn under the script lock. If the lock stays busy, run onBusy (if given) instead of failing. */
 function withLock_(fn, onBusy) {
