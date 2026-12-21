@@ -31,7 +31,12 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   shortcut sent myBCA "Test" → RawNotifications row, parse_status `parsed`). Web App is now Version 3
   (`doPost` accepts `data` as a JSON string, because Shortcuts sends a Dictionary variable in a Text field as text).
   The test created a Rp1,000 test transaction the owner may void.
-- Not yet: the per-app Notification automations (part D step 2) and Phase 0 acceptance on the real iPhone.
+- Per-app automations DONE (2026-12-21) for myBCA, mBCA (app "BCA mobile"), Kredivo, OVO, GoPay, Krom: shortcuts
+  "Diana <app>" with a Notification trigger (Automation on, Notify off) → Dictionary {source_app, title=Title,
+  body=Body} → Run Diana Capture. On this iOS version an automation is a shortcut whose first action is a trigger
+  (Automation category); duplicate an existing "Diana <app>" to add more apps.
+  Mirroring cannot open a variable's property menu (Title/Body); the owner taps that on the phone.
+- Not yet: Phase 0 acceptance on the real iPhone (real notifications from ≥3 apps reach Raw Inbox).
 - Driving the iPhone via iPhone Mirroring: the Shortcuts editor cannot be scrolled (wheel ignored, drags reorder
   actions); work top-down and let the owner do steps far down a long shortcut. The owner taps iOS permission prompts.
 - Do not start Phase 1 before Phase 0 acceptance passes and the owner confirms.
