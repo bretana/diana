@@ -203,3 +203,12 @@ test('bundel dist/Code.gs berjalan sebagai satu file (seperti di Apps Script)', 
   const res = JSON.parse(sandbox.doPost({ postData: { contents: JSON.stringify({ key, action: 'capture', data: F.F1 }) } }).getContent());
   assert.equal(res.data.parse_status, 'parsed');
 });
+
+test('capture: data sent as a JSON string (Shortcuts Text field) is accepted', () => {
+  const gas = fresh();
+  const data = JSON.stringify(Object.assign({ received_at: at(0) }, F.F1));
+  const r = gas.post({ key: gas.key, action: 'capture', data });
+  assert.equal(r.ok, true);
+  assert.equal(gas.call('raw.list', {}).data.items.length, 1);
+  assert.equal(gas.post({ key: gas.key, action: 'capture', data: 'not json' }).ok, false);
+});

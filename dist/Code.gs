@@ -1277,7 +1277,12 @@ function doPost(e) {
   if (!route) return json_({ ok: false, error: 'unknown_action' });
 
   try {
-    var data = body.data && typeof body.data === 'object' ? body.data : {};
+    var data = body.data;
+    // iOS Shortcuts may send a Dictionary variable placed in a Text field as a JSON string.
+    if (typeof data === 'string') {
+      try { data = JSON.parse(data); } catch (e2) { data = null; }
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
     var result = route.write ? withLock_(function () { return route.fn(data); }) : route.fn(data);
     if (route.write) Repo.readCacheBust();
     result = result || {};
