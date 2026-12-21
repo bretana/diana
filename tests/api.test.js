@@ -212,3 +212,35 @@ test('capture: data sent as a JSON string (Shortcuts Text field) is accepted', (
   assert.equal(gas.call('raw.list', {}).data.items.length, 1);
   assert.equal(gas.post({ key: gas.key, action: 'capture', data: 'not json' }).ok, false);
 });
+
+test('capture: same event from two apps of one account (myBCA + mBCA) -> one transaction', () => {
+  const gas = fresh();
+  const a = gas.call('capture', Object.assign({ received_at: at(0) }, F.F1)); // myBCA Rp25.000
+  const b = gas.call('capture', Object.assign({ received_at: at(1) }, F.F2)); // mBCA Rp25.000
+  assert.equal(a.data.parse_status, 'parsed');
+  assert.equal(b.data.parse_status, 'duplicate');
+  assert.equal(b.data.transaction_id, a.data.transaction_id);
+  const list = gas.call('tx.list', {}).data;
+  assert.equal(list.total, 1);
+  assert.equal(list.items[0].raw_ids, a.data.raw_id + ',' + b.data.raw_id);
+  const dupRaw = gas.call('raw.list', {}).data.items.find(r => r.id === b.data.raw_id);
+  assert.equal(dupRaw.transaction_id, a.data.transaction_id);
+  assert.equal(dupRaw.parse_result.duplicate_of, a.data.transaction_id);
+});
+
+test('capture: cross-app merge keeps real repeats and late notices separate', () => {
+  const gas = fresh();
+  // two real Rp25.000 payments from the same app -> two transactions
+  gas.call('capture', Object.assign({ received_at: at(0) }, F.F1));
+  gas.call('capture', Object.assign({ received_at: at(1) }, F.F1, { title: 'Transaksi Berhasil #2' }));
+  assert.equal(gas.call('tx.list', {}).data.total, 2);
+  // mBCA notices for each payment: each links to a different transaction, no third one
+  assert.equal(gas.call('capture', Object.assign({ received_at: at(1) }, F.F2)).data.parse_status, 'duplicate');
+  assert.equal(gas.call('capture', Object.assign({ received_at: at(2) }, F.F2, { title: 'Info Transaksi #2' })).data.parse_status, 'duplicate');
+  const items = gas.call('tx.list', {}).data.items;
+  assert.equal(items.length, 2);
+  assert.ok(items.every(t => t.raw_ids.split(',').length === 2));
+  // more than 3 minutes apart -> a new transaction
+  assert.equal(gas.call('capture', Object.assign({ received_at: at(10) }, F.F2, { title: 'Info Transaksi #3' })).data.parse_status, 'parsed');
+  assert.equal(gas.call('tx.list', {}).data.total, 3);
+});

@@ -729,7 +729,41 @@ var DianaTx = (function () {
     return bal;
   }
 
-  return { build: build, summary: summary, expectedBalance: expectedBalance, countable: countable, outValue: outValue, inValue: inValue };
+  /**
+   * One event announced by two apps of the same account (e.g. myBCA + mBCA both send BCA's
+   * "Financial Diary"). Returns the transaction_id the candidate belongs to, or null.
+   * Match: same account, direction and amount, from a DIFFERENT app, within windowMs, and the
+   * transaction has no notification from the candidate's app yet (so two real same-amount
+   * payments from one app stay two transactions).
+   * cand: { source_app, account_id, direction, amount, received_at }
+   * raws: recent RawNotifications rows (parse_result_json as object).
+   */
+  function findCrossAppMatch(cand, raws, windowMs) {
+    if (!cand || !cand.account_id || !cand.amount) return null;
+    var lower = function (s) { return String(s || '').toLowerCase(); };
+    var app = lower(cand.source_app);
+    var at = U().ms(cand.received_at);
+    var appsByTx = {};
+    raws.forEach(function (r) {
+      if (!r.transaction_id) return;
+      (appsByTx[r.transaction_id] = appsByTx[r.transaction_id] || {})[lower(r.source_app)] = true;
+    });
+    var best = null, bestGap = Infinity;
+    raws.forEach(function (r) {
+      var p = r.parse_result_json;
+      if (r.parse_status !== 'parsed' || !r.transaction_id || !p || typeof p !== 'object') return;
+      if (lower(r.source_app) === app || appsByTx[r.transaction_id][app]) return;
+      if (p.account_id !== cand.account_id || p.direction !== cand.direction || p.amount !== cand.amount) return;
+      var gap = Math.abs(U().ms(r.received_at) - at);
+      if (gap <= windowMs && gap < bestGap) { best = r.transaction_id; bestGap = gap; }
+    });
+    return best;
+  }
+
+  return {
+    build: build, summary: summary, expectedBalance: expectedBalance, countable: countable,
+    outValue: outValue, inValue: inValue, findCrossAppMatch: findCrossAppMatch
+  };
 })();
 
 // ===== core/util.js =====
@@ -894,6 +928,7 @@ var DianaUtil = (function () {
  */
 var Api = (function () {
   var DUP_HASH_WINDOW_MS = 10 * 60 * 1000;
+  var CROSS_APP_WINDOW_MS = 3 * 60 * 1000;
   var MAX_TEXT = 2000;
 
   function text(v) { return String(v === null || v === undefined ? '' : v).slice(0, MAX_TEXT); }
@@ -953,6 +988,7 @@ var Api = (function () {
     raw.parse_result_json = result;
     var notify = null;
     var tx = null;
+    var matchId = null;
 
     if (result.kind === 'ignored') {
       raw.parse_status = 'ignored';
@@ -967,6 +1003,20 @@ var Api = (function () {
     } else if (result.status === 'failed') {
       // Transaksi gagal: tidak dicatat. Fase 1: membatalkan transaksi pending yang cocok (8.5).
       raw.parse_status = 'parsed';
+    } else if ((matchId = DianaTx.findCrossAppMatch({
+      source_app: input.source_app, account_id: result.account_id, direction: result.direction,
+      amount: result.amount, received_at: receivedAt
+    }, Repo.tail('RawNotifications', 300), CROSS_APP_WINDOW_MS))) {
+      // Same event already recorded from another app of this account (e.g. myBCA + mBCA): link, don't double.
+      var existing = Repo.findBy('Transactions', 'id', matchId);
+      if (existing) {
+        var ids = DianaUtil.splitList(existing.raw_ids).concat([raw.id]).join(',');
+        var after = Repo.update('Transactions', matchId, { raw_ids: ids, updated_at: now });
+        Repo.audit('system', 'transaction', matchId, 'link_raw', existing, after);
+      }
+      raw.parse_status = 'duplicate';
+      raw.transaction_id = matchId;
+      result.duplicate_of = matchId;
     } else {
       tx = buildFromParse(result, input, raw.id, receivedAt, now, settings);
       Repo.insert('Transactions', tx);
@@ -980,7 +1030,7 @@ var Api = (function () {
     }
 
     Repo.insert('RawNotifications', raw);
-    return { data: { raw_id: raw.id, parse_status: raw.parse_status, transaction_id: tx ? tx.id : null }, notify: notify };
+    return { data: { raw_id: raw.id, parse_status: raw.parse_status, transaction_id: raw.transaction_id || null }, notify: notify };
   }
 
   function buildFromParse(result, input, rawId, occurredAt, now, settings) {

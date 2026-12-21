@@ -113,5 +113,39 @@ var DianaTx = (function () {
     return bal;
   }
 
-  return { build: build, summary: summary, expectedBalance: expectedBalance, countable: countable, outValue: outValue, inValue: inValue };
+  /**
+   * One event announced by two apps of the same account (e.g. myBCA + mBCA both send BCA's
+   * "Financial Diary"). Returns the transaction_id the candidate belongs to, or null.
+   * Match: same account, direction and amount, from a DIFFERENT app, within windowMs, and the
+   * transaction has no notification from the candidate's app yet (so two real same-amount
+   * payments from one app stay two transactions).
+   * cand: { source_app, account_id, direction, amount, received_at }
+   * raws: recent RawNotifications rows (parse_result_json as object).
+   */
+  function findCrossAppMatch(cand, raws, windowMs) {
+    if (!cand || !cand.account_id || !cand.amount) return null;
+    var lower = function (s) { return String(s || '').toLowerCase(); };
+    var app = lower(cand.source_app);
+    var at = U().ms(cand.received_at);
+    var appsByTx = {};
+    raws.forEach(function (r) {
+      if (!r.transaction_id) return;
+      (appsByTx[r.transaction_id] = appsByTx[r.transaction_id] || {})[lower(r.source_app)] = true;
+    });
+    var best = null, bestGap = Infinity;
+    raws.forEach(function (r) {
+      var p = r.parse_result_json;
+      if (r.parse_status !== 'parsed' || !r.transaction_id || !p || typeof p !== 'object') return;
+      if (lower(r.source_app) === app || appsByTx[r.transaction_id][app]) return;
+      if (p.account_id !== cand.account_id || p.direction !== cand.direction || p.amount !== cand.amount) return;
+      var gap = Math.abs(U().ms(r.received_at) - at);
+      if (gap <= windowMs && gap < bestGap) { best = r.transaction_id; bestGap = gap; }
+    });
+    return best;
+  }
+
+  return {
+    build: build, summary: summary, expectedBalance: expectedBalance, countable: countable,
+    outValue: outValue, inValue: inValue, findCrossAppMatch: findCrossAppMatch
+  };
 })();

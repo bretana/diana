@@ -4,6 +4,7 @@
  */
 var Api = (function () {
   var DUP_HASH_WINDOW_MS = 10 * 60 * 1000;
+  var CROSS_APP_WINDOW_MS = 3 * 60 * 1000;
   var MAX_TEXT = 2000;
 
   function text(v) { return String(v === null || v === undefined ? '' : v).slice(0, MAX_TEXT); }
@@ -63,6 +64,7 @@ var Api = (function () {
     raw.parse_result_json = result;
     var notify = null;
     var tx = null;
+    var matchId = null;
 
     if (result.kind === 'ignored') {
       raw.parse_status = 'ignored';
@@ -77,6 +79,20 @@ var Api = (function () {
     } else if (result.status === 'failed') {
       // Transaksi gagal: tidak dicatat. Fase 1: membatalkan transaksi pending yang cocok (8.5).
       raw.parse_status = 'parsed';
+    } else if ((matchId = DianaTx.findCrossAppMatch({
+      source_app: input.source_app, account_id: result.account_id, direction: result.direction,
+      amount: result.amount, received_at: receivedAt
+    }, Repo.tail('RawNotifications', 300), CROSS_APP_WINDOW_MS))) {
+      // Same event already recorded from another app of this account (e.g. myBCA + mBCA): link, don't double.
+      var existing = Repo.findBy('Transactions', 'id', matchId);
+      if (existing) {
+        var ids = DianaUtil.splitList(existing.raw_ids).concat([raw.id]).join(',');
+        var after = Repo.update('Transactions', matchId, { raw_ids: ids, updated_at: now });
+        Repo.audit('system', 'transaction', matchId, 'link_raw', existing, after);
+      }
+      raw.parse_status = 'duplicate';
+      raw.transaction_id = matchId;
+      result.duplicate_of = matchId;
     } else {
       tx = buildFromParse(result, input, raw.id, receivedAt, now, settings);
       Repo.insert('Transactions', tx);
@@ -90,7 +106,7 @@ var Api = (function () {
     }
 
     Repo.insert('RawNotifications', raw);
-    return { data: { raw_id: raw.id, parse_status: raw.parse_status, transaction_id: tx ? tx.id : null }, notify: notify };
+    return { data: { raw_id: raw.id, parse_status: raw.parse_status, transaction_id: raw.transaction_id || null }, notify: notify };
   }
 
   function buildFromParse(result, input, rawId, occurredAt, now, settings) {

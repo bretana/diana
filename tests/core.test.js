@@ -183,3 +183,23 @@ test('seed keyword: minimarket kalah dari keyword produk', () => {
   assert.equal(DianaCategorize.categorize({ type: 'expense', direction: 'out', merchant_norm: 'INDOMARET 123', text: '' }, kctx).category_id, 'belanja_pribadi');
   assert.equal(DianaCategorize.categorize({ type: 'expense', direction: 'out', merchant_norm: 'MIXUE INDOMARET', text: '' }, kctx).category_id, 'makan');
 });
+
+test('findCrossAppMatch: same account/direction/amount from another app within the window', () => {
+  const m = (min) => new Date(Date.UTC(2026, 11, 20, 2, min)).toISOString();
+  const pr = (amount, account_id = 'bca', direction = 'out') => ({ amount, account_id, direction });
+  const raws = [
+    { source_app: 'myBCA', parse_status: 'parsed', transaction_id: 't1', received_at: m(0), parse_result_json: pr(50) },
+    { source_app: 'myBCA', parse_status: 'parsed', transaction_id: 't2', received_at: m(0), parse_result_json: pr(50, 'bca_cc') }
+  ];
+  const cand = (o) => Object.assign({ source_app: 'mBCA', account_id: 'bca', direction: 'out', amount: 50, received_at: m(1) }, o);
+  const find = DianaTx.findCrossAppMatch;
+  assert.equal(find(cand(), raws, 180000), 't1');
+  assert.equal(find(cand({ source_app: 'myBCA' }), raws, 180000), null);   // same app = real repeat
+  assert.equal(find(cand({ amount: 51 }), raws, 180000), null);
+  assert.equal(find(cand({ direction: 'in' }), raws, 180000), null);
+  assert.equal(find(cand({ received_at: m(5) }), raws, 180000), null);    // outside window
+  assert.equal(find(cand({ account_id: 'bca_cc' }), raws, 180000), 't2'); // credit card stays separate from bca
+  // t1 already has an mBCA notice -> not matched again
+  const linked = raws.concat([{ source_app: 'mBCA', parse_status: 'duplicate', transaction_id: 't1', received_at: m(1), parse_result_json: pr(50) }]);
+  assert.equal(find(cand(), linked, 180000), null);
+});
