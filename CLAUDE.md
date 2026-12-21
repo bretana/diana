@@ -30,7 +30,6 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
 - Part D in progress (2026-12-21): **Diana Capture** shortcut built and verified end to end (a test
   shortcut sent myBCA "Test" → RawNotifications row, parse_status `parsed`). Web App is now Version 3
   (`doPost` accepts `data` as a JSON string, because Shortcuts sends a Dictionary variable in a Text field as text).
-  The test created a Rp1,000 test transaction the owner may void.
 - Per-app automations DONE (2026-12-21) for myBCA, mBCA (app "BCA mobile"), Kredivo, OVO, GoPay, Krom: shortcuts
   "Diana <app>" with a Notification trigger (Automation on, Notify off) → Dictionary {source_app, title=Title,
   body=Body} → Run Diana Capture. On this iOS version an automation is a shortcut whose first action is a trigger
@@ -39,7 +38,7 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
 - Cross-app merge live (Web App Version 4, 2026-12-21): a notification matching a transaction from a DIFFERENT app
   of the same account (same direction + amount, ≤3 min) is linked to it (raw `duplicate`, raw_ids appended) instead
   of doubling. Reason: BCA "Financial Diary" arrives in both myBCA and mBCA. Owner confirmed "IDR 50.00" = Rp50
-  (BCA writes decimals with "."). Before the fix, one Rp50 transfer (21 Dec 21:39) was recorded twice.
+  (BCA writes decimals with "."). The extra Rp50 row (myBCA copy, 21 Dec 21:39) and the Rp1,000 test transaction were set to status `void` in the sheet (2026-12-21).
 - Not yet: Phase 0 acceptance on the real iPhone (real notifications from ≥3 apps reach Raw Inbox).
 - Driving the iPhone via iPhone Mirroring: the Shortcuts editor cannot be scrolled (wheel ignored, drags reorder
   actions); work top-down and let the owner do steps far down a long shortcut. The owner taps iOS permission prompts.
