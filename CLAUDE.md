@@ -96,7 +96,8 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   Measured floor (2026-12-22, from Chrome, request rejected before any work): 1.4–2.2 s per Apps Script Web App
   round trip. That is Google's overhead and cannot be reduced on Apps Script; the app hides it by painting cached data
   first. "Native-fast" fresh data would need moving the API off Apps Script (e.g. Cloudflare Workers + D1, free tier)
-  — offered to the owner, not decided.
+  — offered to the owner, not decided. Owner prefers Supabase (Singapore region, free, no card) if it ever moves;
+  asked only, postponed ("nanti aja", 2026-12-22).
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's
