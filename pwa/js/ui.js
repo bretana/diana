@@ -125,6 +125,11 @@ export async function txDetail(t, boot) {
       <div class="tx-amount ${cls}">${cls === 'in' ? '+' : cls === 'out' ? '−' : ''}${rp(t.amount)}</div>
       ${d && t.status === 'possible_duplicate' && d.linked ? `<div class="card warn-card"><b>Possible duplicate</b><div class="small" style="margin-top:2px">${rp(d.linked.amount)} · ${esc(d.linked.merchant_raw || '')} · ${time(d.linked.occurred_at)}</div>
         <div class="btn-row"><button class="btn secondary" id="keep">Keep both</button><button class="btn" id="merge">It's a duplicate</button></div></div>` : ''}
+      ${d && d.installment ? `<div class="card" style="margin:10px 0"><b>Instalments</b>
+        <div class="small" style="margin-top:2px">${d.installment.months} × ${rp(d.installment.monthly_amount)} · ${rp(d.installment.total_payable)} in total${d.installment.interest_fee_total ? ` (interest ${rp(d.installment.interest_fee_total)})` : ''}</div>
+        <div class="small muted">${rp(d.installment.remaining)} left · ${d.installment.months_left} more period${d.installment.months_left === 1 ? '' : 's'}. Each period's budget counts one instalment.</div>
+        <div class="btn-row"><button class="btn secondary small" id="instCancel">Cancel instalments</button></div></div>` : ''}
+      ${d && d.locked_at && !isVoid ? `<p class="small muted" style="margin:8px 2px">🔒 Before the ${esc(d.account_name)} balance check on ${esc(fullDate(d.locked_at))}. Changing the amount, account or date, or deleting it, re-opens that check.</p>` : ''}
       ${isVoid ? '' : `
       <div class="label-sm">Category</div>
       <div class="chips scroll" id="cats" style="margin:0 -18px;padding:2px 18px 6px">${catChips(boot, isTransfer ? 'system' : kind, t.category_id, catOrder(boot, isTransfer ? 'system' : kind, t.category_id))}${isTransfer ? '' : catChips(boot, 'system', t.category_id)}</div>
@@ -136,11 +141,13 @@ export async function txDetail(t, boot) {
       </div>
       <details style="margin-top:6px"><summary>More options</summary>
         <div class="form-list" style="margin-top:4px">
-          <label><span>Type</span><select id="type">${TYPES.map((x) => `<option value="${x}" ${x === t.type ? 'selected' : ''}>${TYPE_LABEL[x] || x}</option>`).join('')}</select></label>
+          ${t.installment_plan_id ? `<label><span>Type</span><span class="muted">${TYPE_LABEL[t.type] || t.type}</span><input type="hidden" id="type" value="${esc(t.type)}"></label>`
+            : `<label><span>Type</span><select id="type">${TYPES.map((x) => `<option value="${x}" ${x === t.type ? 'selected' : ''}>${TYPE_LABEL[x] || x}</option>`).join('')}</select></label>`}
           <label><span>Leave out of daily average</span><input type="checkbox" id="avg" ${t.exclude_from_avg ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--accent)"></label>
         </div>
-        <div class="btn-row"><button class="btn secondary small" id="split" style="flex:1">Split</button>
-          ${t.direction === 'out' && !t.linked_id ? '<button class="btn secondary small" id="topup" style="flex:2">Top-up to my account</button>' : ''}</div>
+        ${t.installment_plan_id ? '' : `<div class="btn-row"><button class="btn secondary small" id="split" style="flex:1">Split</button>
+          ${t.direction === 'out' && !t.linked_id ? '<button class="btn secondary small" id="topup" style="flex:2">Top-up to my account</button>' : ''}</div>`}
+        ${t.direction === 'out' && t.type === 'expense' && !t.linked_id && !t.installment_plan_id ? '<div class="btn-row"><button class="btn secondary small" id="inst" style="flex:1">Pay in instalments</button></div>' : ''}
       </details>
       <div class="btn-row">
         ${t.status === 'pending' || t.status === 'needs_review' ? '<button class="btn secondary" id="confirm">Looks right</button>' : ''}
@@ -170,6 +177,8 @@ export async function txDetail(t, boot) {
     on('void', () => run('tx.void', { id: t.id }, 'Deleted'));
     on('topup', () => pickAccount(boot, t.account_id, (to) => run('tx.update', { id: t.id, to_account_id: to }, 'Marked as top-up ✓')));
     on('split', () => { s.close(); splitSheet(t, boot); });
+    on('inst', () => { s.close(); installmentSheet(t); });
+    on('instCancel', () => run('installment.cancel', { plan_id: t.installment_plan_id }, 'Back to a normal purchase'));
     const cats = $s('cats');
     if (!cats) return;
     const collect = () => {
@@ -210,7 +219,7 @@ export async function txDetail(t, boot) {
   } catch (e) { if (!extra && box.isConnected) toast(errorText(e)); }
 }
 
-const TYPE_LABEL = { expense: 'Expense', income: 'Income', transfer_internal: 'Transfer between my accounts', refund: 'Refund', cashback: 'Cashback', reimbursement: 'Reimbursement', fee: 'Fee', adjustment: 'Adjustment' };
+const TYPE_LABEL = { installment_parent: 'Instalment purchase', expense: 'Expense', income: 'Income', transfer_internal: 'Transfer between my accounts', refund: 'Refund', cashback: 'Cashback', reimbursement: 'Reimbursement', fee: 'Fee', adjustment: 'Adjustment' };
 
 function diff(before, after) {
   if (!before || !after) return '';
@@ -241,6 +250,34 @@ export async function splitSheet(t, boot) {
   s.el.querySelector('#ok').addEventListener('click', async () => {
     try { await call('tx.split', { id: t.id, parts: parts().filter((p) => p.amount > 0) }); s.close(); changed('Split ✓'); }
     catch (e) { toast(e.code === 'split_sum_mismatch' ? 'Parts must add up to the total.' : errorText(e)); }
+  });
+  paint();
+}
+
+/** Turn a purchase into instalments (PRD 6.12): budgets count one instalment per period, interest goes to Bank Fees. */
+export async function installmentSheet(t) {
+  const { call, errorText } = await import('./api.js');
+  const s = sheet(`<h3>Pay ${rp(t.amount)} in instalments</h3>
+    <div class="form-list">
+      <label><span>Months</span><input id="months" class="num" inputmode="numeric" value="3" style="text-align:right"></label>
+      <label><span>Total to pay</span><input id="total" class="num" inputmode="numeric" value="${t.amount}" style="text-align:right"></label>
+    </div>
+    <p class="help" id="sum"></p>
+    <div class="btn-row"><button class="btn secondary" data-close>Cancel</button><button class="btn" id="ok">Save</button></div>`);
+  const $s = (id) => s.el.querySelector('#' + id);
+  const num = (id) => parseInt($s(id).value.replace(/\D/g, ''), 10) || 0;
+  const paint = () => {
+    const m = num('months'), total = num('total');
+    const interest = total - t.amount;
+    $s('sum').textContent = m >= 2 && total >= t.amount
+      ? `${m} × about ${rp(Math.round(total / m))}. Each period's budget counts ${rp(Math.floor(t.amount / m))}${interest ? ` + ${rp(Math.floor(interest / m))} interest in Bank Fees` : ''}. The full ${rp(total)} is added to the debt now.`
+      : 'At least 2 months, and the total can\'t be less than the price.';
+    $s('ok').disabled = !(m >= 2 && m <= 60 && total >= t.amount);
+  };
+  s.el.addEventListener('input', paint);
+  $s('ok').addEventListener('click', async () => {
+    try { await call('installment.create', { tx_id: t.id, months: num('months'), total_payable: num('total') }); s.close(); changed('Instalments set ✓'); }
+    catch (e) { toast(errorText(e)); }
   });
   paint();
 }

@@ -144,6 +144,12 @@ var Svc = (function () {
     var after = Repo.update('Transactions', id, patch);
     Repo.audit(actor || 'system', 'transaction', id, action || 'update', before, after);
     if (after.category_id === 'gaji' && before.category_id !== 'gaji') maybeSalaryStart(after);
+    // PRD 10.5: changing a transaction dated before an account's last check re-opens that check
+    if (DianaRecon.affectsBalance(before, after)) {
+      var earliest = DianaUtil.ms(before.occurred_at) <= DianaUtil.ms(after.occurred_at) ? before.occurred_at : after.occurred_at;
+      Recon.reopenFor(before.account_id, earliest);
+      if (after.account_id !== before.account_id) Recon.reopenFor(after.account_id, earliest);
+    }
     return after;
   }
 
@@ -227,7 +233,8 @@ var Svc = (function () {
       direction: t.direction, type: t.type, amount: t.amount, merchant_raw: t.merchant_raw,
       category_id: t.category_id, category_source: t.category_source, confidence: t.confidence,
       status: t.status, source: t.source, note: t.note, raw_ids: t.raw_ids, linked_id: t.linked_id,
-      split_parent_id: t.split_parent_id, is_large_oneoff: t.is_large_oneoff, exclude_from_avg: t.exclude_from_avg
+      split_parent_id: t.split_parent_id, is_large_oneoff: t.is_large_oneoff, exclude_from_avg: t.exclude_from_avg,
+      installment_plan_id: t.installment_plan_id || ''
     };
   }
 

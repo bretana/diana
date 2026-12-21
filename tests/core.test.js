@@ -303,3 +303,57 @@ test('context: service, merchant and category from the text', () => {
     assert.equal(H.digest({ review: 0, failed24: [], health: [], alerts: [] }, S), null);
   });
 }
+
+// ---------------------------------------------------------------- Phase 3: reconciliation & instalments
+test('Phase 3: difference direction and resolutions for assets and debts', () => {
+  const { DianaRecon } = core;
+  const bca = { id: 'bca', type: 'bank', is_liability: false };
+  const kred = { id: 'kredivo', type: 'paylater', is_liability: true };
+  const cash = { id: 'cash', type: 'cash', is_liability: false };
+  assert.equal(DianaRecon.diffDirection(bca, -5000), 'out');   // less money than recorded
+  assert.equal(DianaRecon.diffDirection(bca, 5000), 'in');
+  assert.equal(DianaRecon.diffDirection(kred, 5000), 'out');   // more debt than recorded = spending
+  assert.equal(DianaRecon.diffDirection(kred, -5000), 'in');   // less debt = payment/refund
+  assert.deepEqual([...DianaRecon.options(cash, -2000, true)], ['missing', 'fee', 'cash', 'adjustment', 'opening']);
+  assert.deepEqual([...DianaRecon.options(bca, 2000, false)], ['missing', 'adjustment']);
+  const fee = plain(DianaRecon.resolutionTx(bca, -6500, { kind: 'fee' }));
+  assert.deepEqual([fee.type, fee.direction, fee.amount, fee.category_id], ['fee', 'out', 6500, 'biaya_bank']);
+  const adj = plain(DianaRecon.resolutionTx(kred, -1000, { kind: 'adjustment' }));
+  assert.deepEqual([adj.type, adj.direction, adj.category_id], ['adjustment', 'in', 'penyesuaian']);
+  assert.throws(() => DianaRecon.resolutionTx(bca, 3000, { kind: 'fee' }));
+  assert.equal(DianaRecon.resolutionTx(bca, 3000, { kind: 'opening' }), null);
+});
+
+test('Phase 3: an edit before a check re-opens it and falls back to the previous check', () => {
+  const { DianaRecon } = core;
+  const recons = [
+    { account_id: 'bca', at: '2026-12-06T10:00:00+07:00', status: 'matched', actual_balance: 100 },
+    { account_id: 'bca', at: '2026-12-13T10:00:00+07:00', status: 'resolved', actual_balance: 200 },
+    { account_id: 'ovo', at: '2026-12-13T10:00:00+07:00', status: 'matched', actual_balance: 5 }
+  ];
+  const r = DianaRecon.reopen('bca', recons, '2026-12-10T08:00:00+07:00');
+  assert.equal(r.reopen.length, 1);
+  assert.equal(r.base.actual_balance, 100);
+  assert.equal(DianaRecon.reopen('bca', recons, '2026-12-01T08:00:00+07:00').base, null);
+  const t = { amount: 10, account_id: 'bca', direction: 'out', status: 'confirmed', occurred_at: '2026-12-10T08:00:00+07:00' };
+  assert.equal(DianaRecon.affectsBalance(t, Object.assign({}, t, { category_id: 'x' })), false);
+  assert.equal(DianaRecon.affectsBalance(t, Object.assign({}, t, { amount: 11 })), true);
+  assert.equal(DianaRecon.affectsBalance(t, Object.assign({}, t, { status: 'void' })), true);
+});
+
+test('Phase 3 acceptance: Rp3M in 3 months = Rp1M per period for 3 periods; interest spread in Bank Fees', () => {
+  const { DianaRecon, DianaBudget } = core;
+  const parent = { id: 'tx_1', amount: 3000000, account_id: 'kredivo', category_id: 'belanja_pribadi' };
+  const r = plain(DianaRecon.installmentPlan({ id: 'ip_1', parent, months: 3, total_payable: 3150001, first_period_id: 'P2026-12' }));
+  assert.equal(r.plan.interest_fee_total, 150001);
+  const per = (pid, cat) => r.charges.filter(c => c.period_id === pid && c.category_id === cat).reduce((s, c) => s + c.amount, 0);
+  assert.deepEqual(['P2026-12', 'P2027-01', 'P2027-02'].map(p => per(p, 'belanja_pribadi')), [1000000, 1000000, 1000000]);
+  assert.deepEqual(['P2026-12', 'P2027-01', 'P2027-02'].map(p => per(p, 'biaya_bank')), [50001, 50000, 50000]);
+  assert.equal(per('P2027-03', 'belanja_pribadi'), 0);
+  // budget usage counts the charge, not the parent
+  const txs = [{ period_id: 'P2027-01', status: 'confirmed', direction: 'out', type: 'installment_parent', amount: 3000000, category_id: 'belanja_pribadi' }];
+  assert.equal(DianaBudget.usage(txs, 'P2027-01', r.charges).by_category.belanja_pribadi, 1000000);
+  assert.throws(() => DianaRecon.installmentPlan({ id: 'x', parent, months: 1, first_period_id: 'P2026-12' }));
+  assert.throws(() => DianaRecon.installmentPlan({ id: 'x', parent, months: 3, total_payable: 100, first_period_id: 'P2026-12' }));
+  assert.equal(DianaRecon.addMonths('P2026-12-03', 2), 'P2027-02');
+});

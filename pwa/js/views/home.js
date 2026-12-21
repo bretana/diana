@@ -78,6 +78,11 @@ function notices(b) {
   const out = [];
   if (s.needs_review) out.push(`<a class="notice" href="#/review"><span class="dot"></span>${s.needs_review} transaction${s.needs_review === 1 ? '' : 's'} to review<span class="go">›</span></a>`);
   if (b.counts.raw_failed_7d) out.push(`<a class="notice danger" href="#/raw/failed"><span class="dot"></span>${b.counts.raw_failed_7d} notification${b.counts.raw_failed_7d === 1 ? '' : 's'} couldn't be read<span class="go">›</span></a>`);
+  // weekly balance check (PRD 10): on Sundays, or when a checked account hasn't been checked for a week
+  const accs = (b.accounts || []).filter((a) => a.active);
+  const due = accs.filter((a) => a.recon_status && a.recon_status !== 'matched').length;
+  const sunday = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jakarta', weekday: 'short' }).format(new Date(b.now || Date.now())) === 'Sun';
+  if (due && (sunday || accs.some((a) => a.recon_status === 'due'))) out.push(`<a class="notice" href="#/accounts"><span class="dot"></span>Weekly balance check: ${due} account${due === 1 ? '' : 's'}<span class="go">›</span></a>`);
   if (!b.counts.raw_total) out.push(`<a class="notice warn" href="#/more"><span class="dot"></span>No notifications received yet<span class="go">›</span></a>`);
   return out.join('');
 }

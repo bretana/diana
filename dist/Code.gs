@@ -294,6 +294,7 @@ var DianaHealth = (function () {
         (w.top && w.top.length ? '. Top: ' + w.top.map(function (x) { return x.name + ' ' + U().formatRpShort(x.amount); }).join(', ') : '') + '.');
       (parts.budgetsHot || []).forEach(function (b) { lines.push(b); });
     }
+    if (parts.reconDue) lines.push('⚖️ Weekly balance check: ' + parts.reconDue + ' account' + (parts.reconDue === 1 ? '' : 's') + ' to check (Accounts → Check balances, about 3 minutes).');
     return lines.length ? lines.join('\n') : null;
   }
 
@@ -914,6 +915,155 @@ var DianaPeriod = (function () {
   return {
     fallbackFor: fallbackFor, progress: progress, previous: previous, MONTHS: MONTHS,
     boundaries: boundaries, resolve: resolve, previousOf: previousOf, salaryStart: salaryStart
+  };
+})();
+
+// ===== core/recon.js =====
+/**
+ * Diana — weekly balance reconciliation (PRD 10) and instalments (6.12, 9.2). PURE.
+ *
+ * Reconciliation: expected balance = last reconciled (or opening) balance + transactions since then.
+ * The owner types the real balance; a difference is resolved by a transaction (missed payment, bank fee,
+ * cash spending, unexplained adjustment) or, before the first check, by correcting the opening balance.
+ *
+ * Instalments: a purchase becomes an `installment_parent` (not counted in budgets); each period gets
+ * principal/months in the item's category and interest/months in Bank Fees (owner, 2026-12-22: spread monthly).
+ */
+var DianaRecon = (function () {
+  var U = function () { return DianaUtil; };
+  var RESOLUTIONS = ['missing', 'fee', 'cash', 'adjustment', 'opening'];
+
+  /** Direction of the transaction that explains diff = actual − expected. */
+  function diffDirection(account, diff) {
+    var more = diff > 0; // asset: more money than recorded → money came in; debt: more debt → spending
+    if (account.is_liability) return more ? 'out' : 'in';
+    return more ? 'in' : 'out';
+  }
+
+  /** Resolutions that make sense for this account and difference. */
+  function options(account, diff, neverReconciled) {
+    if (!diff) return [];
+    var dir = diffDirection(account, diff);
+    // less debt than recorded is a bill payment or refund: record it from the paying account (a transfer), not here
+    var out = account.is_liability && dir === 'in' ? [] : ['missing'];
+    if (dir === 'out') out.push('fee');
+    if (account.type === 'cash' && dir === 'out') out.push('cash');
+    out.push('adjustment');
+    if (neverReconciled) out.push('opening');
+    return out;
+  }
+
+  /**
+   * Transaction fields that resolve the difference (null for 'opening', which changes the opening balance).
+   * r: { kind, category_id?, note? }
+   */
+  function resolutionTx(account, diff, r) {
+    if (!diff || !r || RESOLUTIONS.indexOf(r.kind) < 0) throw new Error('invalid_resolution');
+    if (r.kind === 'opening') return null;
+    var dir = diffDirection(account, diff);
+    var amount = Math.abs(diff);
+    var base = { account_id: account.id, direction: dir, amount: amount, note: r.note || '' };
+    if (r.kind === 'fee') {
+      if (dir !== 'out') throw new Error('invalid_resolution');
+      return assign(base, { type: 'fee', category_id: 'biaya_bank', merchant_raw: 'Bank fee / interest' });
+    }
+    if (r.kind === 'cash') {
+      if (account.type !== 'cash' || dir !== 'out') throw new Error('invalid_resolution');
+      return assign(base, { type: 'expense', category_id: r.category_id || 'lain', merchant_raw: 'Cash spending' });
+    }
+    if (r.kind === 'adjustment') {
+      return assign(base, { type: 'adjustment', category_id: 'penyesuaian', merchant_raw: 'Unexplained difference' });
+    }
+    // missed transaction: an expense (out) or income (in) in the chosen category
+    var type = dir === 'out' ? 'expense' : 'income';
+    return assign(base, { type: type, category_id: r.category_id || (dir === 'out' ? 'lain' : 'hadiah'), merchant_raw: r.note || 'Missed transaction' });
+  }
+
+  function assign(a, b) { var o = {}; var k; for (k in a) o[k] = a[k]; for (k in b) o[k] = b[k]; return o; }
+
+  /** True when the transaction lies before the account's last check (it is "locked"). */
+  function isLocked(tx, account) {
+    return !!(account && account.last_reconciled_at && tx && U().ms(tx.occurred_at) < U().ms(account.last_reconciled_at));
+  }
+
+  /** Does this edit change any account balance? */
+  function affectsBalance(before, after) {
+    if (!before || !after) return false;
+    var counted = function (t) { return t.status !== 'void' && t.status !== 'pending'; };
+    return counted(before) !== counted(after) || before.amount !== after.amount || before.account_id !== after.account_id ||
+      before.direction !== after.direction || U().ms(before.occurred_at) !== U().ms(after.occurred_at);
+  }
+
+  /**
+   * An edit touched a transaction dated before some checks of this account: those checks re-open and the
+   * account falls back to the newest check still before the transaction (or to its opening balance).
+   * recons: Reconciliations rows of any account. Returns { reopen: [rows], base: row|null }.
+   */
+  function reopen(accountId, recons, txIso) {
+    var t = U().ms(txIso);
+    var mine = (recons || []).filter(function (r) { return r.account_id === accountId && (r.status === 'matched' || r.status === 'resolved'); });
+    var later = mine.filter(function (r) { return U().ms(r.at) > t; });
+    var keep = mine.filter(function (r) { return U().ms(r.at) <= t; })
+      .sort(function (a, b) { return U().ms(b.at) - U().ms(a.at); });
+    return { reopen: later, base: keep[0] || null };
+  }
+
+  /** 'matched' (checked within 7 days), 'due' or 'never'. */
+  function status(account, nowIso) {
+    if (!account.last_reconciled_at) return 'never';
+    return U().ms(nowIso) - U().ms(account.last_reconciled_at) <= 7 * 86400000 ? 'matched' : 'due';
+  }
+
+  // ---------------------------------------------------------------- instalments
+
+  /** 'P2026-12' (or 'P2026-12-03') + k months → 'P2027-02'. */
+  function addMonths(periodId, k) {
+    var m = /^P(\d{4})-(\d{2})/.exec(periodId || '');
+    if (!m) throw new Error('invalid_period');
+    var y = +m[1], mo = +m[2] + k;
+    while (mo > 12) { mo -= 12; y++; }
+    while (mo < 1) { mo += 12; y--; }
+    return 'P' + y + '-' + U().pad(mo, 2);
+  }
+
+  /** Split an integer amount into n integer parts; the remainder goes to the first part. */
+  function split(amount, n) {
+    var base = Math.floor(amount / n);
+    var parts = [];
+    for (var i = 0; i < n; i++) parts.push(base);
+    parts[0] += amount - base * n;
+    return parts;
+  }
+
+  /**
+   * Plan for an instalment purchase.
+   * f: { id, parent (tx), months, total_payable, first_period_id }
+   * Returns { plan, charges: [{plan_id, period_id, amount, category_id, tx_id}], interest }
+   */
+  function installmentPlan(f) {
+    var months = U().toInt(f.months, 0);
+    var principal = f.parent.amount;
+    var total = f.total_payable === undefined || f.total_payable === null || f.total_payable === '' ? principal : U().toInt(f.total_payable, NaN);
+    if (months < 2 || months > 60 || !isFinite(total) || total < principal) throw new Error('invalid_installment');
+    var interest = total - principal;
+    var plan = {
+      id: f.id, parent_tx_id: f.parent.id, account_id: f.parent.account_id, months: months, total_payable: total,
+      monthly_amount: Math.round(total / months), first_charge_period: f.first_period_id, interest_fee_total: interest, status: 'active'
+    };
+    var charges = [];
+    var p = split(principal, months), q = interest ? split(interest, months) : null;
+    for (var k = 0; k < months; k++) {
+      var pid = addMonths(f.first_period_id, k);
+      charges.push({ plan_id: f.id, period_id: pid, amount: p[k], category_id: f.parent.category_id, tx_id: f.parent.id });
+      if (q && q[k]) charges.push({ plan_id: f.id, period_id: pid, amount: q[k], category_id: 'biaya_bank', tx_id: f.parent.id });
+    }
+    return { plan: plan, charges: charges, interest: interest };
+  }
+
+  return {
+    RESOLUTIONS: RESOLUTIONS, diffDirection: diffDirection, options: options, resolutionTx: resolutionTx,
+    isLocked: isLocked, affectsBalance: affectsBalance, reopen: reopen, status: status,
+    addMonths: addMonths, split: split, installmentPlan: installmentPlan
   };
 })();
 
@@ -1632,7 +1782,7 @@ var Api = (function () {
       return {
         id: a.id, name: a.name, type: a.type, is_liability: a.is_liability, family: a.family,
         source_apps: a.source_apps, opening_balance: a.opening_balance, opening_date: a.opening_date,
-        last_reconciled_at: a.last_reconciled_at, active: a.active !== false,
+        last_reconciled_at: a.last_reconciled_at, active: a.active !== false, recon_status: DianaRecon.status(a, now),
         balance: DianaTx.expectedBalance(a, txs)
       };
     });
@@ -2232,6 +2382,10 @@ var ROUTES_ = {
   'period.reset': { write: true, fn: function (d) { return Plan.periodReset(d); } },
   'health': { fn: function () { return Plan.health(); } },
   'digest': { write: true, fn: function () { return Plan.digest(); } },
+  'recon.list': { fn: function () { return Recon.list(); } },
+  'recon.submit': { write: true, fn: function (d) { return Recon.submit(d); } },
+  'installment.create': { write: true, fn: function (d) { return Recon.installmentCreate(d); } },
+  'installment.cancel': { write: true, fn: function (d) { return Recon.installmentCancel(d); } },
   'settings.get': { fn: function () { return { data: Repo.settings() }; } },
   'settings.update': { write: true, fn: function (d) { return Api.settingsUpdate(d); } }
 };
@@ -2420,7 +2574,8 @@ var Plan = (function () {
       });
     }
 
-    var text = DianaHealth.digest({ alerts: alertTexts, review: review, failed24: failed24, health: healthApps(now), weekly: weekly, budgetsHot: hot }, settings);
+    var reconDue = weekly ? Recon.dueCount(now) : 0;
+    var text = DianaHealth.digest({ alerts: alertTexts, review: review, failed24: failed24, health: healthApps(now), weekly: weekly, budgetsHot: hot, reconDue: reconDue }, settings);
     return { data: { lines: text ? text.split('\n').length : 0 }, notify: text };
   }
 
@@ -2434,6 +2589,201 @@ var Plan = (function () {
   return {
     budgetList: budgetList, budgetSet: budgetSet, periodStart: periodStart, periodReset: periodReset,
     health: health, digest: digest, homeBudgets: homeBudgets
+  };
+})();
+
+// ===== recon.gs =====
+/**
+ * Diana — weekly balance check (PRD 10) and instalments (6.12). Logic in core/recon.js.
+ */
+var Recon = (function () {
+  function liveTxs() { return Repo.all('Transactions').filter(function (t) { return t.status !== 'void'; }); }
+
+  /** Latest balance seen in a notification of this account (a hint for the check screen). */
+  function hints() {
+    var out = {};
+    Repo.all('RawNotifications').forEach(function (r) {
+      var p = r.parse_result_json;
+      if (!p || typeof p !== 'object' || !p.account_id || p.balance_after === null || p.balance_after === undefined) return;
+      var cur = out[p.account_id];
+      if (!cur || DianaUtil.ms(r.received_at) > DianaUtil.ms(cur.at)) out[p.account_id] = { amount: p.balance_after, at: r.received_at, app: r.source_app };
+    });
+    return out;
+  }
+
+  function accountView(a, txs, now, hint) {
+    var never = !a.last_reconciled_at;
+    return {
+      id: a.id, name: a.name, type: a.type, is_liability: a.is_liability,
+      expected: DianaTx.expectedBalance(a, txs),
+      status: DianaRecon.status(a, now),
+      last_reconciled_at: a.last_reconciled_at || '', last_reconciled_balance: never ? null : a.last_reconciled_balance,
+      opening_balance: a.opening_balance, never: never, hint: hint || null
+    };
+  }
+
+  /** recon.list: every active account with its expected balance and check status, plus instalment plans. */
+  function list() {
+    var now = DianaUtil.nowIso();
+    var txs = liveTxs();
+    var h = hints();
+    var accounts = Repo.all('Accounts').filter(function (a) { return a.active !== false; })
+      .map(function (a) { return accountView(a, txs, now, h[a.id]); });
+    return { data: { now: now, accounts: accounts, installments: installmentRows(now) } };
+  }
+
+  /**
+   * recon.submit { account_id, actual_balance, resolution?: { kind, category_id?, note? } | { kind: 'later' } }
+   * diff 0 → matched. diff ≠ 0 without a resolution → { needs_resolution, diff, options } and nothing is saved.
+   */
+  function submit(d) {
+    var a = Svc.accountById(String(d.account_id || ''));
+    if (!a) throw Repo.userError('invalid_account');
+    var actual = typeof d.actual_balance === 'number' ? d.actual_balance : DianaUtil.toInt(String(d.actual_balance).replace(/[^\d-]/g, ''), NaN);
+    if (!isFinite(actual) || Math.round(actual) !== actual) throw Repo.userError('invalid_balance');
+    var now = DianaUtil.nowIso();
+    var expected = DianaTx.expectedBalance(a, liveTxs());
+    var diff = actual - expected;
+    var never = !a.last_reconciled_at;
+    var r = d.resolution || null;
+    if (diff && !r) {
+      return { data: { needs_resolution: true, diff: diff, expected: expected, direction: DianaRecon.diffDirection(a, diff), options: DianaRecon.options(a, diff, never) } };
+    }
+
+    var row = { id: Repo.newId('rc'), account_id: a.id, at: now, expected_balance: expected, actual_balance: actual, diff: diff, status: 'matched', resolution_json: '' };
+    var created = null;
+    if (diff && r.kind === 'later') {
+      row.status = 'open';
+      row.resolution_json = { kind: 'later' };
+      Repo.insert('Reconciliations', row);
+      Repo.audit('user', 'reconciliation', row.id, 'open', null, row);
+      return { data: { status: 'open', diff: diff, account: accountView(a, liveTxs(), now) } };
+    }
+    if (diff) {
+      if (DianaRecon.options(a, diff, never).indexOf(r.kind) < 0) throw Repo.userError('invalid_resolution');
+      if (r.kind === 'opening') {
+        Repo.update('Accounts', a.id, { opening_balance: DianaUtil.toInt(a.opening_balance, 0) + diff });
+      } else {
+        var f = DianaRecon.resolutionTx(a, diff, { kind: r.kind, category_id: r.category_id, note: Svc.text(r.note || '') });
+        if (f.category_id && !Svc.categoriesById()[f.category_id]) throw Repo.userError('invalid_category');
+        // one second before the check, so it belongs to the closed week and is not counted twice
+        var at = DianaUtil.toIso(new Date(DianaUtil.ms(now) - 1000));
+        created = DianaTx.build({
+          id: Repo.newId('tx'), now: now, occurred_at: at, account_id: a.id, direction: f.direction, type: f.type,
+          amount: f.amount, merchant_raw: f.merchant_raw, category_id: f.category_id, category_source: 'user', confidence: 1,
+          status: 'confirmed', source: 'reconciliation', note: f.note
+        }, Repo.settings());
+        Svc.insertTx(created, 'user');
+      }
+      row.status = 'resolved';
+      row.resolution_json = { kind: r.kind, tx_id: created ? created.id : '', category_id: created ? created.category_id : '' };
+    }
+    Repo.insert('Reconciliations', row);
+    var after = Repo.update('Accounts', a.id, { last_reconciled_at: now, last_reconciled_balance: actual });
+    Repo.audit('user', 'reconciliation', row.id, row.status, null, row);
+    var res = { data: { status: row.status, diff: diff, tx: created ? Svc.slimTx(created) : null, account: accountView(after, liveTxs(), now) } };
+    if (created) res.notify = Svc.budgetCheckTxs([created], 'app');
+    return res;
+  }
+
+  /**
+   * Called after a balance-changing edit of a transaction dated before the account's last check:
+   * later checks re-open and the account falls back to the previous check (or its opening balance).
+   */
+  function reopenFor(accountId, iso) {
+    var a = Svc.accountById(accountId);
+    if (!a || !a.last_reconciled_at || DianaUtil.ms(iso) >= DianaUtil.ms(a.last_reconciled_at)) return false;
+    var res = DianaRecon.reopen(a.id, Repo.all('Reconciliations'), iso);
+    res.reopen.slice().sort(function (x, y) { return y._row - x._row; }).forEach(function (row) {
+      Repo.updateRow('Reconciliations', row, { status: 'reopened' });
+    });
+    var patch = res.base ? { last_reconciled_at: res.base.at, last_reconciled_balance: res.base.actual_balance }
+      : { last_reconciled_at: '', last_reconciled_balance: '' };
+    Repo.update('Accounts', a.id, patch);
+    Repo.audit('system', 'account', a.id, 'reconciliation_reopened', null, patch);
+    return true;
+  }
+
+  // ---------------------------------------------------------------- instalments
+
+  function installmentRows(now) {
+    var cur = Svc.periodFor(now || DianaUtil.nowIso()).id;
+    var charges = Repo.all('InstallmentCharges');
+    var txById = {};
+    Repo.all('Transactions').forEach(function (t) { txById[t.id] = t; });
+    return Repo.all('InstallmentPlans').filter(function (p) { return p.status === 'active'; }).map(function (p) {
+      var mine = charges.filter(function (c) { return c.plan_id === p.id; });
+      var due = mine.filter(function (c) { return c.period_id <= cur; }).reduce(function (s, c) { return s + c.amount; }, 0);
+      var parent = txById[p.parent_tx_id];
+      var periods = {};
+      mine.forEach(function (c) { periods[c.period_id] = true; });
+      var left = Object.keys(periods).filter(function (k) { return k > cur; }).length;
+      return {
+        id: p.id, account_id: p.account_id, months: p.months, total_payable: p.total_payable, monthly_amount: p.monthly_amount,
+        interest_fee_total: p.interest_fee_total, first_charge_period: p.first_charge_period,
+        charged_so_far: due, remaining: p.total_payable - due, months_left: left,
+        parent: parent ? Svc.slimTx(parent) : null
+      };
+    });
+  }
+
+  /** installment.create { tx_id, months, total_payable? } */
+  function installmentCreate(d) {
+    var t = Repo.findBy('Transactions', 'id', String(d.tx_id || ''));
+    if (!t) throw Repo.userError('not_found');
+    if (t.status === 'void' || t.direction !== 'out' || t.type !== 'expense' || t.installment_plan_id) throw Repo.userError('invalid_installment');
+    var built;
+    try {
+      built = DianaRecon.installmentPlan({ id: Repo.newId('ip'), parent: t, months: d.months, total_payable: d.total_payable, first_period_id: t.period_id });
+    } catch (e) { throw Repo.userError('invalid_installment'); }
+    var now = DianaUtil.nowIso();
+    Repo.insert('InstallmentPlans', built.plan);
+    built.charges.forEach(function (c) { Repo.insert('InstallmentCharges', c); });
+    var parent = Svc.updateTx(t.id, { type: 'installment_parent', installment_plan_id: built.plan.id, exclude_from_avg: true }, 'user', 'installment_create');
+    var interest = null;
+    if (built.interest > 0) {
+      interest = DianaTx.build({
+        id: Repo.newId('tx'), now: now, occurred_at: t.occurred_at, account_id: t.account_id, direction: 'out', type: 'installment_parent',
+        amount: built.interest, merchant_raw: 'Instalment interest: ' + (t.merchant_raw || ''), category_id: 'biaya_bank',
+        category_source: 'user', confidence: 1, status: 'confirmed', source: 'manual', linked_id: t.id,
+        note: 'Interest and fees of a ' + built.plan.months + '-month plan, budgeted monthly'
+      }, Repo.settings());
+      interest.installment_plan_id = built.plan.id;
+      interest.exclude_from_avg = true;
+      Svc.insertTx(interest, 'user');
+    }
+    Repo.audit('user', 'installment', built.plan.id, 'create', null, built.plan);
+    var res = { data: { plan: built.plan, parent: Svc.slimTx(parent), interest: interest ? Svc.slimTx(interest) : null } };
+    var periods = {};
+    built.charges.forEach(function (c) { periods[c.period_id] = true; });
+    res.notify = Svc.budgetCheckTxs(Object.keys(periods).map(function (p) { return { period_id: p }; }), 'app');
+    return res;
+  }
+
+  /** installment.cancel { plan_id }: back to a normal purchase. */
+  function installmentCancel(d) {
+    var p = Repo.findBy('InstallmentPlans', 'id', String(d.plan_id || ''));
+    if (!p || p.status !== 'active') throw Repo.userError('not_found');
+    Repo.all('InstallmentCharges').filter(function (c) { return c.plan_id === p.id; })
+      .sort(function (a, b) { return b._row - a._row; }).forEach(function (c) { Repo.removeRow('InstallmentCharges', c); });
+    Repo.update('InstallmentPlans', p.id, { status: 'cancelled' });
+    var parent = null;
+    Repo.all('Transactions').filter(function (t) { return t.installment_plan_id === p.id; }).forEach(function (t) {
+      if (t.id === p.parent_tx_id) parent = Svc.updateTx(t.id, { type: 'expense', installment_plan_id: '', exclude_from_avg: false }, 'user', 'installment_cancel');
+      else if (t.status !== 'void') Svc.updateTx(t.id, { status: 'void' }, 'user', 'installment_cancel');
+    });
+    Repo.audit('user', 'installment', p.id, 'cancel', p, null);
+    return { data: { parent: parent ? Svc.slimTx(parent) : null }, notify: parent ? Svc.budgetCheckTxs([parent], 'app') : null };
+  }
+
+  /** For the Sunday digest: accounts not checked in the last 7 days. */
+  function dueCount(now) {
+    return Repo.all('Accounts').filter(function (a) { return a.active !== false && DianaRecon.status(a, now) !== 'matched'; }).length;
+  }
+
+  return {
+    list: list, submit: submit, reopenFor: reopenFor, installmentCreate: installmentCreate,
+    installmentCancel: installmentCancel, installmentRows: installmentRows, dueCount: dueCount
   };
 })();
 
@@ -3102,6 +3452,12 @@ var Svc = (function () {
     var after = Repo.update('Transactions', id, patch);
     Repo.audit(actor || 'system', 'transaction', id, action || 'update', before, after);
     if (after.category_id === 'gaji' && before.category_id !== 'gaji') maybeSalaryStart(after);
+    // PRD 10.5: changing a transaction dated before an account's last check re-opens that check
+    if (DianaRecon.affectsBalance(before, after)) {
+      var earliest = DianaUtil.ms(before.occurred_at) <= DianaUtil.ms(after.occurred_at) ? before.occurred_at : after.occurred_at;
+      Recon.reopenFor(before.account_id, earliest);
+      if (after.account_id !== before.account_id) Recon.reopenFor(after.account_id, earliest);
+    }
     return after;
   }
 
@@ -3185,7 +3541,8 @@ var Svc = (function () {
       direction: t.direction, type: t.type, amount: t.amount, merchant_raw: t.merchant_raw,
       category_id: t.category_id, category_source: t.category_source, confidence: t.confidence,
       status: t.status, source: t.source, note: t.note, raw_ids: t.raw_ids, linked_id: t.linked_id,
-      split_parent_id: t.split_parent_id, is_large_oneoff: t.is_large_oneoff, exclude_from_avg: t.exclude_from_avg
+      split_parent_id: t.split_parent_id, is_large_oneoff: t.is_large_oneoff, exclude_from_avg: t.exclude_from_avg,
+      installment_plan_id: t.installment_plan_id || ''
     };
   }
 
@@ -3354,7 +3711,10 @@ var TxEdit = (function () {
     var parts = Repo.all('Transactions').filter(function (x) { return x.split_parent_id === t.id && x.status !== 'void'; }).map(Svc.slimTx);
     var history = Repo.all('AuditLog').filter(function (a) { return a.entity === 'transaction' && a.entity_id === t.id; })
       .map(function (a) { return { at: a.at, actor: a.actor, action: a.action, before: a.before_json, after: a.after_json }; });
-    return { data: { tx: Svc.slimTx(t), raws: raws, linked: linked ? Svc.slimTx(linked) : null, parts: parts, history: history } };
+    var acc = Svc.accountById(t.account_id);
+    var plan = t.installment_plan_id ? Recon.installmentRows().filter(function (p) { return p.id === t.installment_plan_id; })[0] || null : null;
+    return { data: { tx: Svc.slimTx(t), raws: raws, linked: linked ? Svc.slimTx(linked) : null, parts: parts, history: history,
+      locked_at: DianaRecon.isLocked(t, acc) ? acc.last_reconciled_at : '', account_name: acc ? acc.name : '', installment: plan } };
   }
 
   /** Type implied by a category (system categories, income vs expense). */
@@ -3418,6 +3778,14 @@ var TxEdit = (function () {
       patch.status = 'confirmed';
       if (t.status === 'possible_duplicate') patch.linked_id = '';
     }
+    if (t.installment_plan_id) {
+      // an instalment purchase stays an instalment; its monthly charges follow a category change
+      if (patch.type !== undefined && patch.type !== t.type) delete patch.type;
+      if (patch.category_id && patch.category_id !== t.category_id && t.type === 'installment_parent' && !t.linked_id) {
+        Repo.all('InstallmentCharges').filter(function (c) { return c.plan_id === t.installment_plan_id && c.category_id === t.category_id; })
+          .forEach(function (c) { Repo.updateRow('InstallmentCharges', c, { category_id: patch.category_id }); });
+      }
+    }
     var after = Svc.updateTx(t.id, patch, 'user', 'update');
 
     var remember = d.remember_merchant === undefined ? true : !!d.remember_merchant;
@@ -3430,6 +3798,11 @@ var TxEdit = (function () {
   /** Soft delete (stays in the sheet and AuditLog). Split parts go with their parent. */
   function voidTx(d) {
     var t = must(d.id);
+    if (t.installment_plan_id && t.status !== 'void') {
+      var plan = Repo.findBy('InstallmentPlans', 'id', t.installment_plan_id);
+      if (plan && plan.status === 'active') Recon.installmentCancel({ plan_id: plan.id });
+      t = must(d.id);
+    }
     var after = t.status === 'void' ? t : Svc.updateTx(t.id, { status: 'void' }, 'user', 'void');
     Repo.all('Transactions').filter(function (x) { return x.split_parent_id === t.id && x.status !== 'void'; })
       .forEach(function (x) { Svc.updateTx(x.id, { status: 'void' }, 'user', 'void'); });
@@ -3440,6 +3813,7 @@ var TxEdit = (function () {
   function split(d) {
     var t = must(d.id);
     if (t.status === 'void') throw Repo.userError('tx_void');
+    if (t.installment_plan_id) throw Repo.userError('invalid_installment');
     var parts = Array.isArray(d.parts) ? d.parts : [];
     if (parts.length < 2) throw Repo.userError('split_needs_2_parts');
     var cats = Svc.categoriesById();

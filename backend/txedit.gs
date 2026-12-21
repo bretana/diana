@@ -26,7 +26,10 @@ var TxEdit = (function () {
     var parts = Repo.all('Transactions').filter(function (x) { return x.split_parent_id === t.id && x.status !== 'void'; }).map(Svc.slimTx);
     var history = Repo.all('AuditLog').filter(function (a) { return a.entity === 'transaction' && a.entity_id === t.id; })
       .map(function (a) { return { at: a.at, actor: a.actor, action: a.action, before: a.before_json, after: a.after_json }; });
-    return { data: { tx: Svc.slimTx(t), raws: raws, linked: linked ? Svc.slimTx(linked) : null, parts: parts, history: history } };
+    var acc = Svc.accountById(t.account_id);
+    var plan = t.installment_plan_id ? Recon.installmentRows().filter(function (p) { return p.id === t.installment_plan_id; })[0] || null : null;
+    return { data: { tx: Svc.slimTx(t), raws: raws, linked: linked ? Svc.slimTx(linked) : null, parts: parts, history: history,
+      locked_at: DianaRecon.isLocked(t, acc) ? acc.last_reconciled_at : '', account_name: acc ? acc.name : '', installment: plan } };
   }
 
   /** Type implied by a category (system categories, income vs expense). */
@@ -90,6 +93,14 @@ var TxEdit = (function () {
       patch.status = 'confirmed';
       if (t.status === 'possible_duplicate') patch.linked_id = '';
     }
+    if (t.installment_plan_id) {
+      // an instalment purchase stays an instalment; its monthly charges follow a category change
+      if (patch.type !== undefined && patch.type !== t.type) delete patch.type;
+      if (patch.category_id && patch.category_id !== t.category_id && t.type === 'installment_parent' && !t.linked_id) {
+        Repo.all('InstallmentCharges').filter(function (c) { return c.plan_id === t.installment_plan_id && c.category_id === t.category_id; })
+          .forEach(function (c) { Repo.updateRow('InstallmentCharges', c, { category_id: patch.category_id }); });
+      }
+    }
     var after = Svc.updateTx(t.id, patch, 'user', 'update');
 
     var remember = d.remember_merchant === undefined ? true : !!d.remember_merchant;
@@ -102,6 +113,11 @@ var TxEdit = (function () {
   /** Soft delete (stays in the sheet and AuditLog). Split parts go with their parent. */
   function voidTx(d) {
     var t = must(d.id);
+    if (t.installment_plan_id && t.status !== 'void') {
+      var plan = Repo.findBy('InstallmentPlans', 'id', t.installment_plan_id);
+      if (plan && plan.status === 'active') Recon.installmentCancel({ plan_id: plan.id });
+      t = must(d.id);
+    }
     var after = t.status === 'void' ? t : Svc.updateTx(t.id, { status: 'void' }, 'user', 'void');
     Repo.all('Transactions').filter(function (x) { return x.split_parent_id === t.id && x.status !== 'void'; })
       .forEach(function (x) { Svc.updateTx(x.id, { status: 'void' }, 'user', 'void'); });
@@ -112,6 +128,7 @@ var TxEdit = (function () {
   function split(d) {
     var t = must(d.id);
     if (t.status === 'void') throw Repo.userError('tx_void');
+    if (t.installment_plan_id) throw Repo.userError('invalid_installment');
     var parts = Array.isArray(d.parts) ? d.parts : [];
     if (parts.length < 2) throw Repo.userError('split_needs_2_parts');
     var cats = Svc.categoriesById();

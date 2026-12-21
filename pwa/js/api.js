@@ -23,7 +23,10 @@ const MESSAGES = {
   invalid_date: 'Invalid date.',
   invalid_regex: 'The regex is not valid.',
   invalid_merge: 'Can\'t merge these two.',
-  not_merged: 'This transaction was not merged.'
+  not_merged: 'This transaction was not merged.',
+  invalid_installment: 'This purchase can\'t be split into instalments.',
+  invalid_resolution: 'That choice doesn\'t fit this difference.',
+  invalid_type: 'Invalid type.'
 };
 export const errorText = (e) => MESSAGES[e?.code] || e?.code || String(e);
 

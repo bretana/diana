@@ -158,7 +158,8 @@ var Plan = (function () {
       });
     }
 
-    var text = DianaHealth.digest({ alerts: alertTexts, review: review, failed24: failed24, health: healthApps(now), weekly: weekly, budgetsHot: hot }, settings);
+    var reconDue = weekly ? Recon.dueCount(now) : 0;
+    var text = DianaHealth.digest({ alerts: alertTexts, review: review, failed24: failed24, health: healthApps(now), weekly: weekly, budgetsHot: hot, reconDue: reconDue }, settings);
     return { data: { lines: text ? text.split('\n').length : 0 }, notify: text };
   }
 

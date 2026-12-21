@@ -99,6 +99,19 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   — offered to the owner, not decided. Owner prefers Supabase (Singapore region, free, no card) if it ever moves;
   asked only, postponed ("nanti aja", 2026-12-22).
 
+- **Phase 2 ACCEPTED by the owner on 2026-12-22** ("phase 2 ok"). "Diana Review Harian" automation built on the iPhone
+  (21:00 daily → Dictionary {kind: digest} → Run Diana Capture; the server routes a capture with kind=digest to the
+  digest, so the automation holds no key). Web App Version 12.
+- **Phase 3 (accurate to the rupiah) built (2026-12-22, Web App Version 13)**: `core/recon.js` + `recon.gs`.
+  Weekly balance check (Accounts screen): expected = last check/opening + tx since; a difference is resolved by a
+  missed tx, Bank Fee, cash spending, adjustment (Penyesuaian, not in budgets) or, on the first check, fixing the
+  opening balance; "Check later" saves an `open` row. Editing a tx dated before a check (amount/account/date/void)
+  re-opens later checks and falls back to the previous one; inserting back-dated tx does not (the real balance
+  already includes it). Instalments: tx → `installment_parent` + InstallmentCharges per monthly period (P y-m + k);
+  interest = extra `installment_parent` tx on the debt account + charges in Bank Fees, spread monthly (owner's
+  choice). Owner uses Kredivo and the BCA credit card: their parser templates need REAL texts from the Raw Inbox.
+  Sunday digest + Home notice remind the weekly check. Waiting for the owner's acceptance.
+
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's
 physical iPhone, not Chrome.

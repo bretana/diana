@@ -11,7 +11,7 @@ export async function render(el, ctx) {
   el.innerHTML = `
     <h1 class="page-title">More</h1>
     <div class="list">
-      <a class="row" href="#/accounts"><span class="ic">🏦</span><span class="main"><div class="t1">Accounts & balances</div><div class="t2">Expected balance per account</div></span><span class="muted">›</span></a>
+      <a class="row" href="#/accounts"><span class="ic">🏦</span><span class="main"><div class="t1">Accounts & balances</div><div class="t2">Weekly balance check, debts, instalments</div></span><span class="muted">›</span></a>
       <a class="row" href="#/raw"><span class="ic">📥</span><span class="main"><div class="t1">Raw Inbox${failed ? ` <span class="tag warn">${failed} failed</span>` : ''}</div><div class="t2">Every notification received</div></span><span class="muted">›</span></a>
       <a class="row" href="#/parser"><span class="ic">🧪</span><span class="main"><div class="t1">Parser Lab</div><div class="t2">Parser templates per app</div></span><span class="muted">›</span></a>
       <a class="row" href="#/rules"><span class="ic">🏷️</span><span class="main"><div class="t1">Rules</div><div class="t2">Remembered merchants & keywords</div></span><span class="muted">›</span></a>

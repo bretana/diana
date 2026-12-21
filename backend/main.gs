@@ -88,6 +88,10 @@ var ROUTES_ = {
   'period.reset': { write: true, fn: function (d) { return Plan.periodReset(d); } },
   'health': { fn: function () { return Plan.health(); } },
   'digest': { write: true, fn: function () { return Plan.digest(); } },
+  'recon.list': { fn: function () { return Recon.list(); } },
+  'recon.submit': { write: true, fn: function (d) { return Recon.submit(d); } },
+  'installment.create': { write: true, fn: function (d) { return Recon.installmentCreate(d); } },
+  'installment.cancel': { write: true, fn: function (d) { return Recon.installmentCancel(d); } },
   'settings.get': { fn: function () { return { data: Repo.settings() }; } },
   'settings.update': { write: true, fn: function (d) { return Api.settingsUpdate(d); } }
 };

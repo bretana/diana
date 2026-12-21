@@ -624,3 +624,78 @@ test('digest via the Diana Capture shortcut: capture with {kind: "digest"} runs 
   assert.ok(r.data && typeof r.data.lines === 'number');
   assert.deepEqual(gas.call('raw.list', {}).data, before);
 });
+
+// ---------------------------------------------------------------- Phase 3
+const acct = (gas, id) => gas.call('recon.list', {}).data.accounts.find(a => a.id === id);
+const minsAgo = (m) => new Date(Date.now() - m * 60000).toISOString();
+
+test('Phase 3 acceptance: after the check every account matches with Rp0 difference', () => {
+  const gas = fresh();
+  gas.call('account.upsert', { id: 'bca', opening_balance: 0, opening_date: minsAgo(1440) });
+  gas.call('tx.create', { amount: 25000, direction: 'out', account_id: 'bca', category_id: 'makan', merchant: 'Lunch', occurred_at: minsAgo(30) });
+  // first check: BCA shows Rp975,000 in the app; expected -25,000 → set the starting balance
+  let r = gas.call('recon.submit', { account_id: 'bca', actual_balance: 975000 }).data;
+  assert.equal(r.needs_resolution, true);
+  assert.equal(r.diff, 1000000);
+  assert.ok(r.options.includes('opening'));
+  r = gas.call('recon.submit', { account_id: 'bca', actual_balance: 975000, resolution: { kind: 'opening' } }).data;
+  assert.equal(r.status, 'resolved');
+  assert.equal(acct(gas, 'bca').expected, 975000);
+  // a week later a Rp6,500 admin fee was missed → fee in Bank Fees, then matched
+  r = gas.call('recon.submit', { account_id: 'bca', actual_balance: 968500, resolution: { kind: 'fee' } }).data;
+  assert.equal(r.tx.type, 'fee');
+  assert.equal(r.tx.category_id, 'biaya_bank');
+  assert.equal(acct(gas, 'bca').expected, 968500);
+  // every other account: 0 = 0 → matched
+  for (const a of gas.call('recon.list', {}).data.accounts.filter(x => x.id !== 'bca')) {
+    assert.equal(gas.call('recon.submit', { account_id: a.id, actual_balance: a.expected }).data.status, 'matched', a.id);
+  }
+  const all = gas.call('recon.list', {}).data.accounts;
+  assert.ok(all.every(a => a.status === 'matched'));
+  assert.ok(all.every(a => a.expected === (a.last_reconciled_balance || 0)));
+  // cash: unexplained → adjustment (not in budgets)
+  r = gas.call('recon.submit', { account_id: 'cash', actual_balance: -1000, resolution: { kind: 'adjustment' } }).data;
+  assert.equal(r.tx.type, 'adjustment');
+});
+
+test('Phase 3: editing a transaction before a check re-opens it; adding one later does not', () => {
+  const gas = fresh();
+  gas.call('account.upsert', { id: 'ovo', opening_balance: 0, opening_date: minsAgo(1440) });
+  const t = gas.call('tx.create', { amount: 10000, direction: 'out', account_id: 'ovo', category_id: 'makan', merchant: 'A', occurred_at: minsAgo(60) }).data;
+  gas.call('recon.submit', { account_id: 'ovo', actual_balance: 0, resolution: { kind: 'opening' } });
+  assert.equal(acct(gas, 'ovo').status, 'matched');
+  assert.ok(gas.call('tx.get', { id: t.id }).data.locked_at);
+  // a late notification of an older payment: already in the real balance → the check stays
+  gas.call('tx.create', { amount: 5000, direction: 'out', account_id: 'ovo', category_id: 'makan', merchant: 'B', occurred_at: minsAgo(50) });
+  assert.equal(acct(gas, 'ovo').status, 'matched');
+  // a category change doesn't touch balances
+  gas.call('tx.update', { id: t.id, category_id: 'transport', remember_merchant: false });
+  assert.equal(acct(gas, 'ovo').status, 'matched');
+  // the amount does
+  gas.call('tx.void', { id: t.id });
+  const o = acct(gas, 'ovo');
+  assert.equal(o.status, 'never');
+  assert.equal(o.expected, 10000 - 5000); // opening (+10,000 from the check) − B; A is void
+});
+
+test('Phase 3 acceptance: Kredivo Rp3M in 3 months adds Rp3M + interest to the debt at once, Rp1M per period to the budget', () => {
+  const gas = fresh();
+  gas.call('budget.set', { category_id: 'belanja_pribadi', limit: 2000000 });
+  const t = gas.call('tx.create', { amount: 3000000, direction: 'out', account_id: 'kredivo', category_id: 'belanja_pribadi', merchant: 'Phone' }).data;
+  const period = t.period_id;
+  const debtBefore = acct(gas, 'kredivo').expected;
+  const r = gas.call('installment.create', { tx_id: t.id, months: 3, total_payable: 3240000 });
+  assert.equal(r.ok, true);
+  assert.equal(r.data.parent.type, 'installment_parent');
+  assert.equal(acct(gas, 'kredivo').expected, debtBefore + 240000); // the debt now includes the interest
+  const used = gas.call('budget.list', { period_id: period }).data.rows.find(x => x.category_id === 'belanja_pribadi').used;
+  assert.equal(used, 1000000);
+  const plans = gas.call('recon.list', {}).data.installments;
+  assert.equal(plans.length, 1);
+  assert.equal(plans[0].months_left, 2);
+  assert.equal(plans[0].charged_so_far, 1080000);
+  // cancel → a normal purchase again, interest voided
+  gas.call('installment.cancel', { plan_id: plans[0].id });
+  assert.equal(acct(gas, 'kredivo').expected, debtBefore);
+  assert.equal(gas.call('budget.list', { period_id: period }).data.rows.find(x => x.category_id === 'belanja_pribadi').used, 3000000);
+});

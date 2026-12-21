@@ -28,7 +28,7 @@ var Api = (function () {
       return {
         id: a.id, name: a.name, type: a.type, is_liability: a.is_liability, family: a.family,
         source_apps: a.source_apps, opening_balance: a.opening_balance, opening_date: a.opening_date,
-        last_reconciled_at: a.last_reconciled_at, active: a.active !== false,
+        last_reconciled_at: a.last_reconciled_at, active: a.active !== false, recon_status: DianaRecon.status(a, now),
         balance: DianaTx.expectedBalance(a, txs)
       };
     });
