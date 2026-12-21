@@ -26,12 +26,12 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   Web App is at Version 2 (deployed 2026-12-20), `setup()` ran (sheet names are English), Errors tab empty.
 - Frequent `doPost` executions are Telegram re-sending updates (Apps Script answers 302, not 200); they are
   deduped by `update_id` and create no duplicate rows. Expected, not a bug.
-- Not yet: install the PWA + Shortcuts on the real iPhone (parts C & D), and run acceptance on the real iPhone.
+- Part C DONE (2026-12-21): PWA installed on the owner's iPhone, wizard filled, a manual entry reached the sheet.
+- Not yet: iOS Shortcuts (part D, `docs/shortcuts-guide.md`) and Phase 0 acceptance on the real iPhone.
 - Do not start Phase 1 before Phase 0 acceptance passes and the owner confirms.
 
 ## Next steps
-Follow `docs/setup-guide.md` part C (install the PWA on iPhone via Safari → Add to Home Screen, enter the Web App
-URL + API key in the PWA wizard), then D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's
+Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's
 physical iPhone, not Chrome.
 - Never copy the API key / tokens into chat, commits or URLs. The owner copies them into the PWA & Shortcut.
 - Google permission screens ("Allow") and BotFather are done by the owner.
