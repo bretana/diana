@@ -32,32 +32,68 @@ var Api = (function () {
   }
 
   // ---------------------------------------------------------------- capture (Bagian 8, Fase 0)
-  function capture(d) {
-    var settings = Repo.settings();
-    var now = DianaUtil.nowIso();
+  function newRaw(d) {
     var input = {
       source_app: text(d.source_app).trim(),
       title: text(d.title), subtitle: text(d.subtitle), body: text(d.body)
     };
     if (!input.source_app) throw Repo.userError('source_app_required');
-    var receivedAt = DianaUtil.normalizeIso(d.received_at) || now;
-    var hash = Repo.sha256Hex(input.source_app + '\n' + input.title + '\n' + input.body);
-
-    var raw = {
-      id: Repo.newId('raw'), received_at: receivedAt, source_app: input.source_app,
-      title: input.title, subtitle: input.subtitle, body: input.body, body_hash: hash,
+    return {
+      id: Repo.newId('raw'), received_at: DianaUtil.normalizeIso(d.received_at) || DianaUtil.nowIso(),
+      source_app: input.source_app, title: input.title, subtitle: input.subtitle, body: input.body,
+      body_hash: Repo.sha256Hex(input.source_app + '\n' + input.title + '\n' + input.body),
       parse_status: '', parse_result_json: '', transaction_id: '', parser_version: DianaParse.VERSION
     };
+  }
+
+  /** Runs under the script lock: first any queued raws, then this one. */
+  function capture(d) {
+    var raw = newRaw(d);
+    processQueued();
+    var notify = processRaw(raw);
+    Repo.insert('RawNotifications', raw);
+    return { data: { raw_id: raw.id, parse_status: raw.parse_status, transaction_id: raw.transaction_id || null }, notify: notify };
+  }
+
+  /** Lock busy: never lose a notification. Store it as 'queued'; the next capture processes it. */
+  function captureQueued(d) {
+    var raw = newRaw(d);
+    raw.parse_status = 'queued';
+    Repo.insert('RawNotifications', raw);
+    return { data: { raw_id: raw.id, parse_status: 'queued', transaction_id: null }, notify: null };
+  }
+
+  function processQueued() {
+    Repo.tail('RawNotifications', 300).filter(function (r) { return r.parse_status === 'queued'; }).forEach(function (r) {
+      var raw = {
+        id: r.id, received_at: DianaUtil.normalizeIso(r.received_at) || DianaUtil.nowIso(), source_app: r.source_app,
+        title: r.title, subtitle: r.subtitle, body: r.body, body_hash: r.body_hash,
+        parse_status: '', parse_result_json: '', transaction_id: '', parser_version: DianaParse.VERSION
+      };
+      processRaw(raw);
+      Repo.update('RawNotifications', r.id, {
+        parse_status: raw.parse_status, parse_result_json: raw.parse_result_json,
+        transaction_id: raw.transaction_id, parser_version: raw.parser_version
+      });
+    });
+  }
+
+  /** Parse a raw, create/link the transaction, fill raw.parse_status etc. Returns the notify text or null. */
+  function processRaw(raw) {
+    var settings = Repo.settings();
+    var now = DianaUtil.nowIso();
+    var input = { source_app: raw.source_app, title: raw.title, subtitle: raw.subtitle, body: raw.body };
+    var receivedAt = raw.received_at;
+    var recent = Repo.tail('RawNotifications', 300).filter(function (r) { return r.id !== raw.id && r.parse_status !== 'queued'; });
 
     // 8.1.1 kiriman ganda dari Shortcut
     var recvMs = DianaUtil.ms(receivedAt);
-    var dup = Repo.tail('RawNotifications', 300).some(function (r) {
-      return r.body_hash === hash && r.parse_status !== 'duplicate' && Math.abs(DianaUtil.ms(r.received_at) - recvMs) <= DUP_HASH_WINDOW_MS;
+    var dup = recent.some(function (r) {
+      return r.body_hash === raw.body_hash && r.parse_status !== 'duplicate' && Math.abs(DianaUtil.ms(r.received_at) - recvMs) <= DUP_HASH_WINDOW_MS;
     });
     if (dup) {
       raw.parse_status = 'duplicate';
-      Repo.insert('RawNotifications', raw);
-      return { data: { raw_id: raw.id, parse_status: 'duplicate' }, notify: null };
+      return null;
     }
 
     var result = DianaParse.parse(input, { accounts: activeAccounts(), settings: settings });
@@ -82,7 +118,7 @@ var Api = (function () {
     } else if ((matchId = DianaTx.findCrossAppMatch({
       source_app: input.source_app, account_id: result.account_id, direction: result.direction,
       amount: result.amount, received_at: receivedAt
-    }, Repo.tail('RawNotifications', 300), CROSS_APP_WINDOW_MS))) {
+    }, recent, CROSS_APP_WINDOW_MS))) {
       // Same event already recorded from another app of this account (e.g. myBCA + mBCA): link, don't double.
       var existing = Repo.findBy('Transactions', 'id', matchId);
       if (existing) {
@@ -104,9 +140,7 @@ var Api = (function () {
         notify = '✓ ' + DianaUtil.formatRp(tx.amount) + (tx.merchant_raw ? ' · ' + tx.merchant_raw : '') + ' · ' + (cat ? cat.name : tx.category_id);
       }
     }
-
-    Repo.insert('RawNotifications', raw);
-    return { data: { raw_id: raw.id, parse_status: raw.parse_status, transaction_id: raw.transaction_id || null }, notify: notify };
+    return notify;
   }
 
   function buildFromParse(result, input, rawId, occurredAt, now, settings) {
@@ -361,7 +395,7 @@ var Api = (function () {
   function pick(o, keys) { var r = {}; keys.forEach(function (k) { r[k] = o[k]; }); return r; }
 
   return {
-    ping: ping, capture: capture, bootstrap: bootstrap, txList: txList, txCreate: txCreate,
+    ping: ping, capture: capture, captureQueued: captureQueued, processQueued: processQueued, bootstrap: bootstrap, txList: txList, txCreate: txCreate,
     rawList: rawList, parserTest: parserTest, accountUpsert: accountUpsert, settingsUpdate: settingsUpdate,
     slimTx: slimTx, categoriesById: categoriesById
   };

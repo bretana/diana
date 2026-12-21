@@ -39,7 +39,10 @@ function doPost(e) {
       try { data = JSON.parse(data); } catch (e2) { data = null; }
     }
     if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
-    var result = route.write ? withLock_(function () { return route.fn(data); }) : route.fn(data);
+    var result = route.write ? withLock_(function () { return route.fn(data); }, route.onBusy && function () {
+      Repo.logError(action, new Error('lock_busy: saved as queued'));
+      return route.onBusy(data);
+    }) : route.fn(data);
     if (route.write) Repo.readCacheBust();
     result = result || {};
     return json_({ ok: true, data: result.data === undefined ? null : result.data, notify: result.notify || null });
@@ -51,7 +54,7 @@ function doPost(e) {
 
 var ROUTES_ = {
   'ping': { fn: function () { return Api.ping(); } },
-  'capture': { write: true, fn: function (d) { return Api.capture(d); } },
+  'capture': { write: true, fn: function (d) { return Api.capture(d); }, onBusy: function (d) { return Api.captureQueued(d); } },
   'bootstrap': { fn: function (d) { return Api.bootstrap(d); } },
   'tx.list': { fn: function (d) { return Api.txList(d); } },
   'tx.create': { write: true, fn: function (d) { return Api.txCreate(d, 'manual'); } },
@@ -62,9 +65,15 @@ var ROUTES_ = {
   'settings.update': { write: true, fn: function (d) { return Api.settingsUpdate(d); } }
 };
 
-function withLock_(fn) {
+var LOCK_WAIT_MS_ = 25000;
+
+/** Run fn under the script lock. If the lock stays busy, run onBusy (if given) instead of failing. */
+function withLock_(fn, onBusy) {
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(10000)) throw Repo.userError('busy');
+  if (!lock.tryLock(LOCK_WAIT_MS_)) {
+    if (onBusy) return onBusy();
+    throw Repo.userError('busy');
+  }
   try { return fn(); } finally { lock.releaseLock(); }
 }
 

@@ -244,3 +244,24 @@ test('capture: cross-app merge keeps real repeats and late notices separate', ()
   assert.equal(gas.call('capture', Object.assign({ received_at: at(10) }, F.F2, { title: 'Info Transaksi #3' })).data.parse_status, 'parsed');
   assert.equal(gas.call('tx.list', {}).data.total, 3);
 });
+
+test('capture: lock busy -> notification saved as queued, processed by the next capture', () => {
+  const gas = fresh();
+  const realLock = gas.g.LockService;
+  gas.g.LockService = { getScriptLock: () => ({ tryLock: () => false, releaseLock: () => {} }) };
+  const q = gas.call('capture', Object.assign({ received_at: at(0) }, F.F1));
+  assert.equal(q.ok, true);
+  assert.equal(q.data.parse_status, 'queued');
+  assert.equal(gas.call('tx.list', {}).data.total, 0);
+  assert.equal(gas.call('raw.list', {}).data.items[0].parse_status, 'queued');
+  assert.match(gas.ss.getSheetByName('Errors').rows.flat().join(' '), /lock_busy/);
+  // other app of the same account while still busy -> queued too
+  assert.equal(gas.call('capture', Object.assign({ received_at: at(0) }, F.F2)).data.parse_status, 'queued');
+  gas.g.LockService = realLock;
+  // next capture processes the queue first (oldest first), then itself
+  gas.call('capture', Object.assign({ received_at: at(5) }, F.F13));
+  const raws = gas.call('raw.list', {}).data.items;
+  const byId = Object.fromEntries(raws.map(r => [r.source_app, r.parse_status]));
+  assert.deepEqual(byId, { myBCA: 'parsed', mBCA: 'duplicate', Kredivo: 'parsed' });
+  assert.equal(gas.call('tx.list', {}).data.total, 2); // Rp25.000 once + Kredivo
+});

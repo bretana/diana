@@ -4,7 +4,7 @@ import { $, sheet } from '../ui.js';
 
 const STATUSES = [
   ['', 'All'], ['parsed', 'Parsed'], ['failed', 'Failed'], ['context_only', 'Context'],
-  ['ignored', 'Ignored'], ['duplicate', 'Duplicate']
+  ['ignored', 'Ignored'], ['duplicate', 'Duplicate'], ['queued', 'Queued']
 ];
 const LABEL = Object.fromEntries(STATUSES);
 
