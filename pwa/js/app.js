@@ -2,6 +2,8 @@ import { isConfigured } from './store.js';
 import { bootstrap, errorText } from './api.js';
 import { hasPin, verifyPin, pinLength, markHidden, shouldRelock, clearHidden, lockoutRemaining } from './pin.js';
 import { $, $$, toast } from './ui.js';
+import { prefetch, revalidate } from './data.js';
+import { cacheGet } from './store.js';
 import * as home from './views/home.js';
 import * as txlist from './views/txlist.js';
 import * as add from './views/add.js';
@@ -24,6 +26,7 @@ const TABS = { home: 'home', tx: 'tx', review: 'review', budget: 'budget', more:
 const state = {
   boot: null,
   syncing: false,
+  pending: null,
   syncError: null,
   locked: false,
   listeners: new Set()
@@ -33,19 +36,28 @@ export const ctx = {
   get boot() { return state.boot; },
   get syncError() { return state.syncError; },
   go(path) { location.hash = '#/' + path; },
-  async refresh(fresh = true) {
+  get syncing() { return state.syncing; },
+  /** Load fresh Home data. Calls while one is on its way share it (unless fresh = bypass server caches). */
+  refresh(fresh = true) {
+    if (state.pending && !fresh) return state.pending;
     state.syncing = true;
-    try {
-      state.boot = await bootstrap({ fresh });
+    document.documentElement.classList.add('syncing');
+    const p = bootstrap({ fresh }).then((b) => {
+      state.boot = b;
       state.syncError = null;
-    } catch (e) {
+      prefetch(b); // Budget / Transactions / Review are ready before they're tapped
+      return b;
+    }, (e) => {
       state.syncError = errorText(e);
       throw e;
-    } finally {
+    }).finally(() => {
+      if (state.pending === p) state.pending = null;
       state.syncing = false;
+      document.documentElement.classList.remove('syncing');
       updateBadge();
-    }
-    return state.boot;
+    });
+    state.pending = p;
+    return p;
   },
   setBoot(b) { state.boot = b; updateBadge(); },
   onChange(fn) { state.listeners.add(fn); return () => state.listeners.delete(fn); }
@@ -160,14 +172,20 @@ async function start() {
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
-  if (setupDone()) await showLock();
+  if (setupDone()) {
+    // start loading while the PIN is typed: last known data first, the fresh copy in parallel
+    const cachedBoot = await cacheGet('bootstrap');
+    if (cachedBoot && !state.boot) state.boot = cachedBoot;
+    ctx.refresh(false).catch(() => { /* shown by the screen */ });
+    await showLock();
+  }
   render();
 }
 
 window.addEventListener('diana:toast', (e) => toast(e.detail));
 // an edit happened (detail sheet, review, parser lab): refresh data, then redraw the screen (Review keeps its own state)
 window.addEventListener('diana:changed', async () => {
-  try { await ctx.refresh(true); } catch { /* shown on next render */ }
+  try { await Promise.all([ctx.refresh(false), revalidate()]); } catch { /* shown on next render */ }
   if (currentRoute().name !== 'review') render();
 });
 start();

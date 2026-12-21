@@ -23,7 +23,7 @@ export async function render(el, ctx) {
     <div class="list">
       <button class="row" id="pin"><span class="ic">🔒</span><span class="main"><div class="t1">Change PIN</div></span><span class="muted">›</span></button>
       <button class="row" id="conn"><span class="ic">🔑</span><span class="main"><div class="t1">Web App URL & API key</div><div class="t2">${esc(maskUrl(getConfig().url))}</div></span><span class="muted">›</span></button>
-      <button class="row" id="logout"><span class="ic">🚪</span><span class="main"><div class="t1" style="color:var(--out)">Sign out (erase local data)</div><div class="t2">Your data in Google is not deleted</div></span></button>
+      <button class="row" id="logout"><span class="ic">🚪</span><span class="main"><div class="t1" style="color:var(--danger)">Sign out (erase local data)</div><div class="t2">Your data in Google is not deleted</div></span></button>
     </div>
     <p class="help" style="text-align:center;margin-top:20px">Diana ${esc(b?.version || '')} · Phase 2</p>`;
 

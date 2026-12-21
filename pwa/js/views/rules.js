@@ -5,7 +5,7 @@ import { $, sheet, toast, catMap } from '../ui.js';
 /** Rules (PRD 14.10): merchant memory (MerchantRules) and keyword rules. */
 export async function render(el, ctx, route) {
   if (!ctx.boot) { try { await ctx.refresh(false); } catch { /* error shown below */ } }
-  el.innerHTML = `<a href="#/more" class="btn ghost" style="width:auto;padding-left:0">‹ More</a>
+  el.innerHTML = `<a href="#/more" class="back">‹ More</a>
     <h1 class="page-title">Rules</h1>
     <div class="seg"><button data-k="merchant" aria-pressed="true">Merchants</button><button data-k="keyword" aria-pressed="false">Keywords</button></div>
     <button class="btn secondary" id="add">Add rule</button>

@@ -1,16 +1,18 @@
 import { call, errorText } from '../api.js';
 import { esc, relTime } from '../format.js';
-import { $ } from '../ui.js';
+import { $, skeletonList } from '../ui.js';
+import { swr } from '../data.js';
 
 const DOT = { green: '🟢', yellow: '🟡', red: '🔴', grey: '⚪️' };
 
 /** Health (PRD 11): is every app's automation still delivering notifications? */
 export async function render(el, ctx, route) {
-  el.innerHTML = `<a href="#/more" class="btn ghost" style="width:auto;padding-left:0">‹ More</a>
-    <h1 class="page-title">Health</h1><div id="body"><div class="empty">Loading…</div></div>`;
-  let h;
-  try { h = await call('health'); } catch (e) { $('#body', el).innerHTML = `<div class="empty">${esc(errorText(e))}</div>`; return; }
-  if (!route.isCurrent()) return;
+  el.innerHTML = `<a href="#/more" class="back">‹ More</a>
+    <h1 class="page-title">Health</h1><div id="body">${skeletonList(6)}</div>`;
+  try { await swr('health', {}, (h) => { if (route.isCurrent()) paint(h); }); }
+  catch (e) { $('#body', el).innerHTML = `<div class="empty">${esc(errorText(e))}</div>`; }
+
+  function paint(h) {
   const silence = +(ctx.boot?.settings?.silence_days || 4);
   const note = (a) => {
     if (a.failed7 >= 3) return `${a.failed7} couldn't be read in 7 days. The format may have changed; fix it in Parser Lab.`;
@@ -31,4 +33,5 @@ export async function render(el, ctx, route) {
     <p class="help">🔴 an app that usually sends notifications has been silent for ${silence}+ days, or 3+ failed reads. 🟡 a failed read or 2 quiet days. ⚪️ nothing received yet (fine for apps you rarely use).</p>
     <h2 class="section">Recent errors</h2>
     ${h.errors.length ? `<div class="list">${h.errors.map((e) => `<div class="row"><span class="main"><div class="t1 small">${esc(e.action)}</div><div class="t2" style="white-space:normal">${esc(relTime(e.at))} · ${esc(e.message)}</div></span></div>`).join('')}</div>` : '<div class="card empty">No errors. 👍</div>'}`;
+  }
 }

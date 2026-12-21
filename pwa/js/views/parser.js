@@ -10,7 +10,7 @@ export async function render(el, ctx, route) {
   if (!ctx.boot) { try { await ctx.refresh(false); } catch { /* error shown below */ } }
   const draft = JSON.parse(sessionStorage.getItem('diana.parserDraft') || 'null');
   sessionStorage.removeItem('diana.parserDraft');
-  el.innerHTML = `<a href="#/more" class="btn ghost" style="width:auto;padding-left:0">‹ More</a>
+  el.innerHTML = `<a href="#/more" class="back">‹ More</a>
     <h1 class="page-title">Parser Lab</h1>
     <p class="page-sub">Templates read one app's notifications. Build them from real texts in the Raw Inbox.</p>
     <div class="btn-row" style="margin-top:0"><button class="btn" id="new">New template</button><button class="btn secondary" id="reparse">Re-parse failed</button></div>

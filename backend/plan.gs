@@ -162,12 +162,11 @@ var Plan = (function () {
     return { data: { lines: text ? text.split('\n').length : 0 }, notify: text };
   }
 
-  /** Bootstrap extras: the budgets that matter on Home (used ≥ 50% or over), most used first. */
+  /** Bootstrap extras: every category with a budget, most used first (Home shows the top 4 and the total). */
   function homeBudgets(periodId) {
     var use = useFor(periodId);
     return DianaBudget.rows(use, Repo.all('Budgets'), Repo.all('Categories'))
-      .filter(function (r) { return r.limit; })
-      .slice(0, 4);
+      .filter(function (r) { return r.limit; });
   }
 
   return {

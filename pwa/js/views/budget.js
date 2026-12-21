@@ -1,6 +1,7 @@
 import { call, errorText } from '../api.js';
 import { esc, rp, rpShort, parseAmountText, fullDate, localInputValue, fromLocalInput } from '../format.js';
-import { $, $$, sheet, toast, catMap, changed } from '../ui.js';
+import { $, $$, sheet, toast, catMap, changed, skeletonBlock, skeletonList } from '../ui.js';
+import { swr, fetchFresh } from '../data.js';
 
 const REASON = { salary_detected: 'started by your salary', manual: 'started manually' };
 const FALLBACK = 'started on the 25th (payday fallback)';
@@ -8,15 +9,16 @@ const FALLBACK = 'started on the 25th (payday fallback)';
 /** Budget (PRD 9): per-category limits for the current payday period, usage bars, alerts at 80% / 100%. */
 export async function render(el, ctx, route) {
   if (!ctx.boot) { try { await ctx.refresh(false); } catch { /* error shown below */ } }
-  el.innerHTML = '<h1 class="page-title">Budget</h1><div class="empty">Loading…</div>';
+  el.innerHTML = `<h1 class="page-title">Budget</h1>${skeletonBlock(150)}<div style="height:28px"></div>${skeletonList(5)}`;
   let data = null;
   let periodId = '';
+  const query = () => (periodId ? { period_id: periodId } : {});
 
-  async function load() {
+  async function load(freshOnly = false) {
     try {
-      data = await call('budget.list', periodId ? { period_id: periodId } : {});
-      if (route.isCurrent()) paint();
-    } catch (e) { el.innerHTML = `<h1 class="page-title">Budget</h1><div class="empty">${esc(errorText(e))}</div>`; }
+      if (freshOnly) { data = await fetchFresh('budget.list', query()); if (route.isCurrent()) paint(); return; }
+      await swr('budget.list', query(), (res) => { data = res; if (route.isCurrent()) paint(); });
+    } catch (e) { if (!data) el.innerHTML = `<h1 class="page-title">Budget</h1><div class="empty">${esc(errorText(e))}</div>`; else toast(errorText(e)); }
   }
 
   function paint() {
@@ -29,13 +31,13 @@ export async function render(el, ctx, route) {
     const left = data.total_limit - data.budgeted_used;
     el.innerHTML = `
       <h1 class="page-title">Budget</h1>
-      <div class="seg" style="margin-bottom:10px">
+      <div class="seg">
         <button data-p="" aria-pressed="${isCurrent}">This period</button>
         <button data-p="${esc(isCurrent ? data.previous.id : data.current_id)}" aria-pressed="${!isCurrent}">${isCurrent ? 'Last period' : 'This period'}</button>
       </div>
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:baseline">
-          <b>${esc(p.label)}</b>${isCurrent && p.progress ? `<span class="small muted">day ${p.progress.day} of ${p.days}</span>` : ''}
+          <b style="font-size:17px">${esc(p.label)}</b>${isCurrent && p.progress ? `<span class="small muted">day ${p.progress.day} of ${p.days}</span>` : ''}
         </div>
         <div class="small muted" style="margin-top:2px">Period ${esc(reason)}${isCurrent ? ' · <a href="#" id="periodBtn">Change</a>' : ''}</div>
         ${data.total_limit ? `
@@ -43,7 +45,7 @@ export async function render(el, ctx, route) {
             <span>Budgeted spending</span><span class="num">${rp(data.budgeted_used)} / ${rp(data.total_limit)}</span></div>
           ${bar(data.budgeted_used, data.total_limit)}
           <div class="small muted" style="margin-top:4px">${left >= 0 ? `${rp(left)} left` : `${rp(-left)} over`}${isCurrent && p.progress ? ` · ${p.progress.remaining} day${p.progress.remaining === 1 ? '' : 's'} to go` : ''}</div>`
-        : `<p class="small muted" style="margin:10px 0 0">No budgets yet. Tap a category below to set its monthly limit. You get an iPhone notification at 80% and 100%.</p>`}
+        : `<p class="small muted" style="margin:10px 0 0">No budgets yet. Tap a category below to give it a monthly limit. You get an iPhone notification at 80% and 100%.</p>`}
         ${data.uncategorised ? `<p class="small" style="margin:10px 0 0"><a href="#/review">${rp(data.uncategorised)} still to review</a> <span class="muted">(counted in its guessed category)</span></p>` : ''}
       </div>
       ${withLimit.length ? `<h2 class="section">Budgets</h2><div class="list">${withLimit.map((r) => row(r, cm)).join('')}</div>` : ''}
@@ -59,7 +61,7 @@ export async function render(el, ctx, route) {
   function row(r, cm) {
     const c = cm[r.category_id] || { icon: '•', name: r.category_id };
     const sub = r.limit
-      ? `${rp(r.used)} of ${rpShort(r.limit)} · ${r.left >= 0 ? `${rpShort(r.left)} left` : `<span style="color:var(--out)">${rpShort(-r.left)} over</span>`}`
+      ? `${rp(r.used)} of ${rpShort(r.limit)} · ${r.left >= 0 ? `${rpShort(r.left)} left` : `<span style="color:var(--danger)">${rpShort(-r.left)} over</span>`}`
       : (r.used ? `${rp(r.used)} spent` : (r.prev_used ? `Last period ${rpShort(r.prev_used)}` : 'Nothing spent'));
     return `<button class="row" data-cat="${esc(r.category_id)}"><span class="ic">${esc(c.icon)}</span>
       <span class="main"><div class="t1" style="display:flex;justify-content:space-between"><span>${esc(c.name)}</span>${r.limit ? `<span class="num small ${r.pct >= 100 ? 'over' : r.pct >= 80 ? 'hot' : 'muted'}">${r.pct}%</span>` : ''}</div>
@@ -81,8 +83,9 @@ export async function render(el, ctx, route) {
       try {
         await call('budget.set', { category_id: r.category_id, limit });
         s.close();
-        changed(limit ? 'Budget saved' : 'Budget removed');
-        load();
+        toast(limit ? 'Budget saved ✓' : 'Budget removed');
+        await load(true);
+        changed();
       } catch (e) { toast(errorText(e)); }
     };
     $('#ok', s.el).addEventListener('click', () => {
@@ -105,12 +108,12 @@ export async function render(el, ctx, route) {
       <div class="btn-row"><button class="btn secondary" data-close>Cancel</button><button class="btn" id="ok">Start new period</button></div>
       ${stored ? `<button class="btn ghost" id="undo" style="margin-top:8px">Undo: go back to the 25th rule (${esc(fullDate(p.start_at))})</button>` : ''}`);
     $('#ok', s.el).addEventListener('click', async () => {
-      try { await call('period.start', { start_at: fromLocalInput($('#at', s.el).value) }); s.close(); changed('New period started'); periodId = ''; load(); }
+      try { await call('period.start', { start_at: fromLocalInput($('#at', s.el).value) }); s.close(); periodId = ''; toast('New period started ✓'); await load(true); changed(); }
       catch (e) { toast(errorText(e)); }
     });
     const u = $('#undo', s.el);
     if (u) u.addEventListener('click', async () => {
-      try { await call('period.reset', { start_at: p.start_at }); s.close(); changed('Period start removed'); periodId = ''; load(); }
+      try { await call('period.reset', { start_at: p.start_at }); s.close(); periodId = ''; toast('Period start removed'); await load(true); changed(); }
       catch (e) { toast(errorText(e)); }
     });
   }

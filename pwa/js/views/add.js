@@ -111,8 +111,16 @@ export async function render(el, ctx) {
       });
       const c = cats[tx.category_id];
       toast(`✓ ${rp(tx.amount)} · ${c ? c.name : tx.category_id}`);
-      ctx.refresh(true).catch(() => {});
+      // optimistic: Home shows the new transaction right away; the server copy follows
+      const b0 = ctx.boot;
+      if (b0) {
+        b0.recent = [tx].concat(b0.recent || []);
+        if (tx.direction === 'out' && tx.type === 'expense') { b0.summary.out += tx.amount; b0.summary.today_out += tx.amount; b0.summary.week_out += tx.amount; b0.summary.net -= tx.amount; }
+        const br = (b0.budgets || []).find((r) => r.category_id === tx.category_id);
+        if (br && tx.direction === 'out') { br.used += tx.amount; br.left -= tx.amount; br.pct = Math.round((br.used / br.limit) * 100); }
+      }
       ctx.go('home');
+      window.dispatchEvent(new CustomEvent('diana:changed'));
     } catch (e) {
       toast(errorText(e));
       s.saving = false;

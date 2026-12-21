@@ -78,6 +78,13 @@ export function changed(msg) {
 const SRC = { notification: 'Notification', manual: 'Manual entry', telegram: 'Telegram', reconciliation: 'Reconciliation' };
 const TYPES = ['expense', 'income', 'transfer_internal', 'refund', 'cashback', 'reimbursement', 'fee', 'adjustment'];
 
+/** Category ids of one kind: the selected one first, then most used. */
+export function catOrder(boot, kind, selected) {
+  const usage = boot?.category_usage || {};
+  return (boot?.categories || []).filter((c) => c.kind === kind).map((c) => c.id)
+    .sort((a, b) => (b === selected) - (a === selected) || (usage[b] || 0) - (usage[a] || 0));
+}
+
 export function catChips(boot, kind, selected, order) {
   const cats = (boot?.categories || []).filter((c) => c.kind === kind);
   const ids = order ? order.filter((id) => cats.some((c) => c.id === id)) : cats.map((c) => c.id);
@@ -85,81 +92,125 @@ export function catChips(boot, kind, selected, order) {
   return ids.map((id) => `<button class="chip" data-cat="${esc(id)}" aria-pressed="${id === selected}">${esc(m[id].icon)} ${esc(m[id].name)}</button>`).join('');
 }
 
-/** Transaction detail with editing (PRD 14.4). Loads tx.get for notifications + history. */
+/** Placeholder rows while the first copy of a list loads (only when nothing is cached). */
+export function skeletonList(n = 5) {
+  return `<div class="list">${Array.from({ length: n }, () => `<div class="sk-row"><span class="sk c"></span><span class="lines"><span class="sk" style="height:12px;width:55%"></span><span class="sk" style="height:10px;width:35%"></span></span><span class="sk" style="height:12px;width:64px"></span></div>`).join('')}</div>`;
+}
+export function skeletonBlock(h = 120) { return `<span class="sk" style="height:${h}px;border-radius:20px"></span>`; }
+
+/**
+ * Transaction detail (PRD 14.4). Opens instantly with the row's data; notifications and history
+ * arrive a moment later from tx.get. Save is enabled only when something changed.
+ */
 export async function txDetail(t, boot) {
   const { call, errorText } = await import('./api.js');
-  const s = sheet('<h3>Loading…</h3>');
-  let d;
-  try { d = await call('tx.get', { id: t.id }); } catch (e) { s.el.innerHTML = `<h3>${esc(errorText(e))}</h3><div class="btn-row"><button class="btn secondary" data-close>Close</button></div>`; return; }
-  t = d.tx;
-  const c = catMap(boot)[t.category_id] || { icon: '', name: t.category_id };
-  const accs = (boot?.accounts || []).filter((a) => a.active !== false);
-  const isVoid = t.status === 'void';
-  const kind = t.direction === 'in' ? 'income' : 'expense';
-  const local = new Date(new Date(t.occurred_at).getTime() + 7 * 3600e3).toISOString().slice(0, 16);
-  s.el.innerHTML = `<h3>${esc(t.merchant_raw || c.name)}${STATUS_TAG[t.status] || (isVoid ? '<span class="tag">void</span>' : '')}</h3>
-    <div class="amount-display num ${amountClass(t)}" style="text-align:left;font-size:32px">${rp(t.amount)}</div>
-    ${t.status === 'possible_duplicate' && d.linked ? `<div class="card warn-card"><b>Possible duplicate</b> of ${rp(d.linked.amount)} · ${esc(d.linked.merchant_raw || '')} · ${time(d.linked.occurred_at)}
-      <div class="btn-row"><button class="btn secondary" id="keep">2 transactions</button><button class="btn" id="merge">Duplicate</button></div></div>` : ''}
-    ${isVoid ? '' : `<div class="small muted" style="margin:12px 4px 6px">Category</div>
-    <div class="chips" id="cats">${catChips(boot, t.type === 'transfer_internal' || t.type === 'adjustment' ? 'system' : kind, t.category_id)}
-      ${t.type === 'transfer_internal' || t.type === 'adjustment' ? '' : catChips(boot, 'system', t.category_id)}</div>
-    <label class="check"><input type="checkbox" id="remember" checked> Remember for this merchant</label>
-    <label class="field"><span>Account</span><select class="input" id="acc">${(t.account_id === 'unknown' ? '<option value="unknown" selected>Unknown — choose</option>' : '') + accs.map((a) => `<option value="${esc(a.id)}" ${a.id === t.account_id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
-    <label class="field"><span>Type</span><select class="input" id="type">${TYPES.map((x) => `<option ${x === t.type ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
-    <label class="field"><span>Date & time</span><input class="input" type="datetime-local" id="when" value="${local}"></label>
-    <label class="field"><span>Note</span><input class="input" id="note" value="${esc(t.note || '')}"></label>
-    <label class="check"><input type="checkbox" id="avg" ${t.exclude_from_avg ? 'checked' : ''}> Exclude from daily average</label>
-    <div class="btn-row"><button class="btn" id="save">Save</button></div>
-    <div class="btn-row">
-      ${t.status === 'pending' || t.status === 'needs_review' ? '<button class="btn secondary" id="confirm">Confirm</button>' : ''}
-      <button class="btn secondary" id="split">Split</button>
-      ${t.direction === 'out' && !t.linked_id ? '<button class="btn secondary" id="topup">Top-up to my account</button>' : ''}
-    </div>`}
-    <dl class="kv" style="margin-top:14px">
-      <dt>Status</dt><dd>${esc(t.status)}</dd>
-      <dt>Source</dt><dd>${esc(SRC[t.source] || t.source)} · ${esc(t.category_source || '')}${t.confidence != null ? ' · ' + Math.round(t.confidence * 100) + '%' : ''}</dd>
-      ${d.linked ? `<dt>Linked</dt><dd>${esc(d.linked.type)} · ${rp(d.linked.amount)} · ${esc(accMap(boot)[d.linked.account_id]?.name || d.linked.account_id)}</dd>` : ''}
-      ${d.parts.length ? `<dt>Split into</dt><dd>${d.parts.map((p) => esc(catMap(boot)[p.category_id]?.name || p.category_id) + ' ' + rp(p.amount)).join(', ')}</dd>` : ''}
-    </dl>
-    ${d.raws.length ? `<details style="margin-top:10px"><summary class="small muted">Notifications (${d.raws.length})</summary>${d.raws.map((r) => `<pre class="raw">${esc(r.source_app)} · ${esc(fullDate(r.received_at))}\n${esc(r.title)}\n${esc(r.body)}</pre>`).join('')}</details>` : ''}
-    ${d.history.length ? `<details style="margin-top:6px"><summary class="small muted">Change history (${d.history.length})</summary><div class="small">${d.history.map((h) => `<div>${esc(fullDate(h.at))} · ${esc(h.actor)} · ${esc(h.action)}${diff(h.before, h.after)}</div>`).join('')}</div></details>` : ''}
-    <div class="btn-row">${isVoid ? '' : '<button class="btn danger" id="void">Void</button>'}<button class="btn secondary" data-close>Close</button></div>`;
+  const s = sheet('<div id="txd"></div>');
+  const box = s.el.querySelector('#txd');
+  let extra = null; // { linked, parts, raws, history }
+
+  const paint = () => {
+    const c = catMap(boot)[t.category_id] || { icon: '•', name: t.category_id };
+    const a = accMap(boot)[t.account_id] || { name: t.account_id };
+    const accs = (boot?.accounts || []).filter((x) => x.active !== false);
+    const isVoid = t.status === 'void';
+    const isTransfer = t.type === 'transfer_internal' || t.type === 'adjustment';
+    const kind = t.direction === 'in' ? 'income' : 'expense';
+    const cls = amountClass(t);
+    const local = new Date(new Date(t.occurred_at).getTime() + 7 * 3600e3).toISOString().slice(0, 16);
+    const d = extra;
+    box.innerHTML = `
+      <div class="tx-head"><span class="ic">${esc(c.icon)}</span>
+        <div style="min-width:0"><div class="title">${esc(t.merchant_raw || c.name)}${STATUS_TAG[t.status] || (isVoid ? '<span class="tag">void</span>' : '')}</div>
+        <div class="meta">${esc(a.name)} · ${esc(fullDate(t.occurred_at))}</div></div></div>
+      <div class="tx-amount ${cls}">${cls === 'in' ? '+' : cls === 'out' ? '−' : ''}${rp(t.amount)}</div>
+      ${d && t.status === 'possible_duplicate' && d.linked ? `<div class="card warn-card"><b>Possible duplicate</b><div class="small" style="margin-top:2px">${rp(d.linked.amount)} · ${esc(d.linked.merchant_raw || '')} · ${time(d.linked.occurred_at)}</div>
+        <div class="btn-row"><button class="btn secondary" id="keep">Keep both</button><button class="btn" id="merge">It's a duplicate</button></div></div>` : ''}
+      ${isVoid ? '' : `
+      <div class="label-sm">Category</div>
+      <div class="chips scroll" id="cats" style="margin:0 -18px;padding:2px 18px 6px">${catChips(boot, isTransfer ? 'system' : kind, t.category_id, catOrder(boot, isTransfer ? 'system' : kind, t.category_id))}${isTransfer ? '' : catChips(boot, 'system', t.category_id)}</div>
+      <label class="switch" id="rememberRow" hidden><span>Always use this for “${esc(t.merchant_raw || 'this merchant')}”</span><input type="checkbox" id="remember" checked></label>
+      <div class="form-list">
+        <label><span>Account</span><select id="acc">${(t.account_id === 'unknown' ? '<option value="unknown" selected>Choose…</option>' : '') + accs.map((x) => `<option value="${esc(x.id)}" ${x.id === t.account_id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+        <label><span>Date</span><input type="datetime-local" id="when" value="${local}"></label>
+        <label><span>Note</span><input id="note" value="${esc(t.note || '')}" placeholder="Add a note"></label>
+      </div>
+      <details style="margin-top:6px"><summary>More options</summary>
+        <div class="form-list" style="margin-top:4px">
+          <label><span>Type</span><select id="type">${TYPES.map((x) => `<option value="${x}" ${x === t.type ? 'selected' : ''}>${TYPE_LABEL[x] || x}</option>`).join('')}</select></label>
+          <label><span>Leave out of daily average</span><input type="checkbox" id="avg" ${t.exclude_from_avg ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--accent)"></label>
+        </div>
+        <div class="btn-row"><button class="btn secondary small" id="split" style="flex:1">Split</button>
+          ${t.direction === 'out' && !t.linked_id ? '<button class="btn secondary small" id="topup" style="flex:2">Top-up to my account</button>' : ''}</div>
+      </details>
+      <div class="btn-row">
+        ${t.status === 'pending' || t.status === 'needs_review' ? '<button class="btn secondary" id="confirm">Looks right</button>' : ''}
+        <button class="btn" id="save" disabled>Save</button>
+      </div>`}
+      <div style="margin-top:10px">
+        ${d ? `${d.linked ? `<div class="small muted" style="margin:6px 2px">Linked: ${esc(TYPE_LABEL[d.linked.type] || d.linked.type)} · ${rp(d.linked.amount)} · ${esc(accMap(boot)[d.linked.account_id]?.name || d.linked.account_id)}</div>` : ''}
+          ${d.parts.length ? `<div class="small muted" style="margin:6px 2px">Split into ${d.parts.map((p) => esc(catMap(boot)[p.category_id]?.name || p.category_id) + ' ' + rp(p.amount)).join(', ')}</div>` : ''}
+          ${d.raws.length ? `<details><summary>Notifications (${d.raws.length})</summary>${d.raws.map((r) => `<pre class="raw">${esc(r.source_app)} · ${esc(fullDate(r.received_at))}\n${esc(r.title)}\n${esc(r.body)}</pre>`).join('')}</details>` : ''}
+          ${d.history.length ? `<details><summary>History (${d.history.length})</summary><div class="small">${d.history.map((h) => `<div style="padding:3px 0">${esc(fullDate(h.at))} · ${esc(h.actor)} · ${esc(h.action)}${diff(h.before, h.after)}</div>`).join('')}</div></details>` : ''}`
+        : '<span class="sk" style="height:14px;width:40%;margin:12px 2px"></span>'}
+        <div class="small muted" style="margin:8px 2px">${esc(SRC[t.source] || t.source)}${t.category_source ? ' · category by ' + esc(t.category_source) : ''}</div>
+      </div>
+      ${isVoid ? '' : '<div style="text-align:center;margin-top:6px"><button class="link-btn danger" id="void">Delete transaction</button></div>'}`;
+    bind(local);
+  };
 
   const run = async (action, data, msg) => {
     try { await call(action, data); s.close(); changed(msg); } catch (e) { toast(errorText(e)); }
   };
-  const on = (id, fn) => { const b = s.el.querySelector('#' + id); if (b) b.addEventListener('click', fn); };
-  on('keep', () => run('tx.unmerge', { id: t.id }, 'Kept as 2 transactions ✓'));
-  on('merge', () => run('tx.merge', { id: t.id }, 'Merged ✓'));
-  on('confirm', () => run('tx.update', { id: t.id, status: 'confirmed' }, 'Confirmed ✓'));
-  on('void', () => run('tx.void', { id: t.id }, 'Voided'));
-  on('topup', () => pickAccount(boot, t.account_id, (to) => run('tx.update', { id: t.id, to_account_id: to }, 'Marked as top-up ✓')));
-  on('split', () => { s.close(); splitSheet(t, boot); });
-  const cats = s.el.querySelector('#cats');
-  if (cats) cats.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-cat]');
-    if (!b) return;
-    cats.querySelectorAll('.chip').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-  });
-  on('save', () => {
-    const data = { id: t.id };
-    const cat = cats.querySelector('[aria-pressed="true"]')?.dataset.cat;
-    if (cat && cat !== t.category_id) { data.category_id = cat; data.remember_merchant = s.el.querySelector('#remember').checked; }
-    const acc = s.el.querySelector('#acc').value;
-    if (acc !== t.account_id && acc !== 'unknown') data.account_id = acc;
-    const type = s.el.querySelector('#type').value;
-    if (type !== t.type && !data.category_id) data.type = type;
-    const when = s.el.querySelector('#when').value;
-    if (when && when !== local) data.occurred_at = when + ':00+07:00';
-    const note = s.el.querySelector('#note').value;
-    if (note !== (t.note || '')) data.note = note;
-    const avg = s.el.querySelector('#avg').checked;
-    if (avg !== !!t.exclude_from_avg) data.exclude_from_avg = avg;
-    if (Object.keys(data).length === 1) { s.close(); return; }
-    run('tx.update', data, 'Saved ✓');
-  });
+  const bind = (local) => {
+    const $s = (id) => box.querySelector('#' + id);
+    const on = (id, fn) => { const b = $s(id); if (b) b.addEventListener('click', fn); };
+    on('keep', () => run('tx.unmerge', { id: t.id }, 'Kept both ✓'));
+    on('merge', () => run('tx.merge', { id: t.id }, 'Merged ✓'));
+    on('confirm', () => run('tx.update', { id: t.id, status: 'confirmed' }, 'Confirmed ✓'));
+    on('void', () => run('tx.void', { id: t.id }, 'Deleted'));
+    on('topup', () => pickAccount(boot, t.account_id, (to) => run('tx.update', { id: t.id, to_account_id: to }, 'Marked as top-up ✓')));
+    on('split', () => { s.close(); splitSheet(t, boot); });
+    const cats = $s('cats');
+    if (!cats) return;
+    const collect = () => {
+      const data = { id: t.id };
+      const cat = cats.querySelector('[aria-pressed="true"]')?.dataset.cat;
+      if (cat && cat !== t.category_id) { data.category_id = cat; data.remember_merchant = $s('remember').checked; }
+      const acc = $s('acc').value;
+      if (acc !== t.account_id && acc !== 'unknown') data.account_id = acc;
+      const type = $s('type').value;
+      if (type !== t.type && !data.category_id) data.type = type;
+      const when = $s('when').value;
+      if (when && when !== local) data.occurred_at = when + ':00+07:00';
+      const note = $s('note').value;
+      if (note !== (t.note || '')) data.note = note;
+      const avg = $s('avg').checked;
+      if (avg !== !!t.exclude_from_avg) data.exclude_from_avg = avg;
+      return data;
+    };
+    const dirty = () => { $s('save').disabled = Object.keys(collect()).length === 1; };
+    cats.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-cat]');
+      if (!b) return;
+      cats.querySelectorAll('.chip').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      $s('rememberRow').hidden = !t.merchant_raw || b.dataset.cat === t.category_id;
+      dirty();
+    });
+    box.addEventListener('input', dirty);
+    box.addEventListener('change', dirty);
+    on('save', () => run('tx.update', collect(), 'Saved ✓'));
+  };
+
+  paint();
+  try {
+    const d = await call('tx.get', { id: t.id });
+    t = d.tx; extra = d;
+    // repaint only if the user hasn't started editing
+    if (box.isConnected && box.querySelector('#save')?.disabled !== false) paint();
+  } catch (e) { if (!extra && box.isConnected) toast(errorText(e)); }
 }
+
+const TYPE_LABEL = { expense: 'Expense', income: 'Income', transfer_internal: 'Transfer between my accounts', refund: 'Refund', cashback: 'Cashback', reimbursement: 'Reimbursement', fee: 'Fee', adjustment: 'Adjustment' };
 
 function diff(before, after) {
   if (!before || !after) return '';

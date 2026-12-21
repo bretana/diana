@@ -3,7 +3,7 @@ import { $ } from '../ui.js';
 
 /** Fase 0: saldo seharusnya per akun (saldo awal + transaksi). Rekonsiliasi di Fase 3. */
 export async function render(el, ctx, route) {
-  const b = await ctx.refresh(true).catch(() => ctx.boot);
+  const b = ctx.boot || await ctx.refresh(false).catch(() => null);
   if (!route.isCurrent()) return;
   if (!b) { el.innerHTML = '<div class="empty">Couldn\'t load accounts.</div>'; return; }
   const assets = b.accounts.filter((a) => a.active && !a.is_liability);
@@ -14,12 +14,12 @@ export async function render(el, ctx, route) {
     <div class="t2">Opening balance ${rp(a.opening_balance || 0)} · ${a.opening_date ? esc(fullDate(a.opening_date)) : '-'}</div></span>
     <span class="amt num">${rp(a.balance)}</span></div>`;
   el.innerHTML = `
-    <a href="#/more" class="btn ghost" style="width:auto;padding-left:0">‹ More</a>
+    <a href="#/more" class="back">‹ More</a>
     <h1 class="page-title">Accounts</h1>
     <p class="page-sub">Expected balance = opening balance + recorded transactions. Weekly reconciliation (Matches ✓) arrives in Phase 3.</p>
     <div class="grid2">
       <div class="card stat"><div class="label">Assets</div><div class="value num">${rp(totalA)}</div></div>
-      <div class="card stat"><div class="label">Debts</div><div class="value num" style="color:var(--out)">${rp(totalD)}</div></div>
+      <div class="card stat"><div class="label">Debts</div><div class="value num" style="color:var(--danger)">${rp(totalD)}</div></div>
       <div class="card stat hero ink"><div class="label">Net worth</div><div class="value num">${rp(totalA - totalD)}</div></div>
     </div>
     <h2 class="section">Assets</h2><div class="list">${assets.map(row).join('')}</div>

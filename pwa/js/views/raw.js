@@ -15,7 +15,7 @@ export async function render(el, ctx, route) {
   let items = [];
 
   el.innerHTML = `
-    <a href="#/more" class="btn ghost" style="width:auto;padding-left:0">‹ More</a>
+    <a href="#/more" class="back">‹ More</a>
     <h1 class="page-title">Raw Inbox</h1>
     <p class="page-sub">Every notification the Shortcut sent, including ignored ones. Build parser templates from these in Parser Lab.</p>
     <div class="chips scroll" id="st"></div>

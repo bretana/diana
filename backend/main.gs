@@ -39,6 +39,8 @@ function doPost(e) {
       try { data = JSON.parse(data); } catch (e2) { data = null; }
     }
     if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
+    // read-only requests are served from the table cache; Refresh (fresh:true) and every write read the sheet
+    Repo.setTableCache(!route.write && !data.fresh);
     var result = route.write ? withLock_(function () { return route.fn(data); }, route.onBusy && function () {
       Repo.logError(action, new Error('lock_busy: saved as queued'));
       return route.onBusy(data);

@@ -77,6 +77,15 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   schema columns automatically (AlertsSent got `channel`, `digested_at`). PWA: Budget tab, Health, Home budget card
   (SW v7). The digest needs the "Diana Review Harian" automation (docs/shortcuts-guide.md) on the iPhone.
 
+- **Speed + UI redesign (2026-12-22, owner: "UI/UX not nice, screens load slowly")**. Measured on the real
+  server: every sheet read costs 0.2–0.7 s regardless of size (open 0.6 s, fresh bootstrap 2.9 s, budget.list 1.8 s).
+  Fixes: `Repo` table cache in CacheService (read-only routes only; writes read the sheet and drop the copy; TTL 30 min;
+  `fresh:true` bypasses; version key guards read/write races). PWA is local-first (`pwa/js/data.js`: memory →
+  IndexedDB → server, prefetch of Budget/Transactions/Review after Home, bootstrap starts during PIN entry, detail
+  sheet opens instantly, optimistic add). Design system v2 in `pwa/css/app.css`: neutral iOS-like base, one accent
+  (Diana green #1d6b58), spending in normal text, income green, amber 80% / red over; Home leads with "Left to spend"
+  + per-day amount; Transactions has one Filter sheet. SW v8.
+
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's
 physical iPhone, not Chrome.

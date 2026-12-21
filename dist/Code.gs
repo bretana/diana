@@ -2183,6 +2183,8 @@ function doPost(e) {
       try { data = JSON.parse(data); } catch (e2) { data = null; }
     }
     if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
+    // read-only requests are served from the table cache; Refresh (fresh:true) and every write read the sheet
+    Repo.setTableCache(!route.write && !data.fresh);
     var result = route.write ? withLock_(function () { return route.fn(data); }, route.onBusy && function () {
       Repo.logError(action, new Error('lock_busy: saved as queued'));
       return route.onBusy(data);
@@ -2418,12 +2420,11 @@ var Plan = (function () {
     return { data: { lines: text ? text.split('\n').length : 0 }, notify: text };
   }
 
-  /** Bootstrap extras: the budgets that matter on Home (used ≥ 50% or over), most used first. */
+  /** Bootstrap extras: every category with a budget, most used first (Home shows the top 4 and the total). */
   function homeBudgets(periodId) {
     var use = useFor(periodId);
     return DianaBudget.rows(use, Repo.all('Budgets'), Repo.all('Categories'))
-      .filter(function (r) { return r.limit; })
-      .slice(0, 4);
+      .filter(function (r) { return r.limit; });
   }
 
   return {
@@ -2442,6 +2443,71 @@ var Repo = (function () {
   var ss_ = null;
   var cache_ = {};        // cache per-eksekusi
   var headers_ = {};
+
+  // ---- table cache (CacheService): read-only requests are served without opening the spreadsheet.
+  // Each sheet read costs 0.2–0.7 s in Apps Script regardless of size; a cache hit costs ~20 ms.
+  // Writes always read the sheet (exact _row), refresh the copy, and drop it on every change.
+  var TC_PREFIX = 't2:';
+  var TC_TTL = 1800;      // 30 min: manual edits in the spreadsheet show up at the latest after this (or on Refresh)
+  var TC_CHUNK = 40000;   // chars per cache value (limit is 100 KB)
+  var useTableCache_ = false;
+  var tcLoaded_ = false;
+  var tcData_ = {};
+  var tcVer_ = null;      // version seen at warm-up; a read request only stores what it read if no write happened since
+
+  function tc() { return CacheService.getScriptCache(); }
+
+  /** true only for read-only requests (set by doPost). */
+  function setTableCache(on) { useTableCache_ = !!on; }
+
+  /** Load every cached table in two cache calls. */
+  function tcWarm() {
+    if (tcLoaded_) return;
+    tcLoaded_ = true;
+    try {
+      var names = Object.keys(DianaSchema.tables);
+      var metas = tc().getAll(names.map(function (n) { return TC_PREFIX + n + ':n'; }).concat([TC_PREFIX + 'ver'])) || {};
+      tcVer_ = metas[TC_PREFIX + 'ver'] || '';
+      var keys = [];
+      names.forEach(function (n) {
+        var c = parseInt(metas[TC_PREFIX + n + ':n'], 10);
+        for (var i = 0; i < c; i++) keys.push(TC_PREFIX + n + ':' + i);
+      });
+      var parts = keys.length ? tc().getAll(keys) || {} : {};
+      names.forEach(function (n) {
+        var c = parseInt(metas[TC_PREFIX + n + ':n'], 10);
+        if (!(c > 0)) return;
+        var s = '';
+        for (var i = 0; i < c; i++) {
+          var p = parts[TC_PREFIX + n + ':' + i];
+          if (p === null || p === undefined) return;
+          s += p;
+        }
+        try { tcData_[n] = JSON.parse(s); } catch (e) { /* ignore a broken entry */ }
+      });
+    } catch (e) { /* cache is optional */ }
+  }
+
+  function tcPut(table, values) {
+    try {
+      if (useTableCache_ && (tc().get(TC_PREFIX + 'ver') || '') !== tcVer_) return; // a write raced this read
+      var s = JSON.stringify(values);
+      var n = Math.max(1, Math.ceil(s.length / TC_CHUNK));
+      var obj = {};
+      for (var i = 0; i < n; i++) obj[TC_PREFIX + table + ':' + i] = s.substr(i * TC_CHUNK, TC_CHUNK);
+      tc().putAll(obj, TC_TTL);
+      tc().put(TC_PREFIX + table + ':n', String(n), TC_TTL); // written last: a reader never sees a half-written table
+    } catch (e) { /* too big or quota: just read the sheet next time */ }
+  }
+
+  function tcDrop(table) {
+    delete tcData_[table];
+    delete cache_[table];
+    try {
+      tc().remove(TC_PREFIX + table + ':n');
+      tc().put(TC_PREFIX + 'ver', String(Date.now()) + Math.random(), TC_TTL);
+    } catch (e) { /* ignore */ }
+  }
 
   function props() { return PropertiesService.getScriptProperties(); }
 
@@ -2505,6 +2571,7 @@ var Repo = (function () {
         sh.getRange(1, at, sh.getMaxRows(), missing.length).setNumberFormat('@');
         sh.getRange(1, at, 1, missing.length).setValues([missing]).setFontWeight('bold');
         h = h.concat(missing);
+        tcDrop(table);
       }
     }
     headers_[table] = h;
@@ -2524,19 +2591,27 @@ var Repo = (function () {
     return h.map(function (name) { return encode(DianaSchema.columnType(table, name), obj[name]); });
   }
 
-  /** Semua baris (objek bertipe). Di-cache selama satu request. */
+  /** Semua baris (objek bertipe). Di-cache selama satu request (+ table cache for read-only requests). */
   function all(table) {
     if (cache_[table]) return cache_[table];
-    var sh = sheet(table);
-    var last = sh.getLastRow();
-    var h = header(table);
+    var h, values = null;
+    if (useTableCache_) {
+      tcWarm();
+      var hit = tcData_[table];
+      if (hit && hit.length) { h = hit[0]; values = hit.slice(1); headers_[table] = h; }
+    }
+    if (!values) {
+      var sh = sheet(table);
+      var last = sh.getLastRow();
+      h = header(table);
+      values = last >= 2 ? sh.getRange(2, 1, last - 1, h.length).getValues() : [];
+      values = values.map(function (r) { return r.map(function (v) { return Object.prototype.toString.call(v) === '[object Date]' ? DianaUtil.toIso(v) : v; }); });
+      tcPut(table, [h].concat(values));
+    }
     var out = [];
-    if (last >= 2) {
-      var values = sh.getRange(2, 1, last - 1, h.length).getValues();
-      for (var i = 0; i < values.length; i++) {
-        if (values[i].join('') === '') continue;
-        out.push(rowToObj(table, h, values[i], i + 2));
-      }
+    for (var i = 0; i < values.length; i++) {
+      if (values[i].join('') === '') continue;
+      out.push(rowToObj(table, h, values[i], i + 2));
     }
     cache_[table] = out;
     return out;
@@ -2558,7 +2633,7 @@ var Repo = (function () {
     var sh = sheet(table);
     var h = header(table);
     sh.appendRow(objToRow(table, h, obj));
-    delete cache_[table];
+    tcDrop(table);
     return obj;
   }
 
@@ -2583,7 +2658,7 @@ var Repo = (function () {
     for (var p in patch) next[p] = patch[p];
     var h = header(table);
     sheet(table).getRange(current._row, 1, 1, h.length).setValues([objToRow(table, h, next)]);
-    delete cache_[table];
+    tcDrop(table);
     return next;
   }
 
@@ -2592,7 +2667,7 @@ var Repo = (function () {
     var current = findBy(table, keyField || 'id', keyValue);
     if (!current) return null;
     sheet(table).deleteRow(current._row);
-    delete cache_[table];
+    tcDrop(table);
     return current;
   }
 
@@ -2600,7 +2675,7 @@ var Repo = (function () {
   function removeRow(table, row) {
     if (!row || !row._row) return;
     sheet(table).deleteRow(row._row);
-    delete cache_[table];
+    tcDrop(table);
   }
 
   function newId(prefix) {
@@ -2664,13 +2739,13 @@ var Repo = (function () {
     CacheService.getScriptCache().remove(READ_CACHE_KEY);
   }
 
-  function resetRequestCache() { cache_ = {}; headers_ = {}; }
+  function resetRequestCache() { cache_ = {}; headers_ = {}; tcData_ = {}; tcLoaded_ = false; tcVer_ = null; useTableCache_ = false; }
 
   return {
     all: all, tail: tail, insert: insert, update: update, updateRow: updateRow, remove: remove, removeRow: removeRow, findBy: findBy, newId: newId,
     settings: settings, setSetting: setSetting, audit: audit, logError: logError, sha256Hex: sha256Hex,
     readCacheGet: readCacheGet, readCachePut: readCachePut, readCacheBust: readCacheBust,
-    resetRequestCache: resetRequestCache, userError: userError, strip: strip,
+    resetRequestCache: resetRequestCache, setTableCache: setTableCache, userError: userError, strip: strip,
     _ss: ss
   };
 })();

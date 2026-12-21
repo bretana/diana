@@ -102,7 +102,9 @@ function createGas(opts = {}) {
     CacheService: {
       getScriptCache: () => ({
         get: k => (cache.has(k) ? cache.get(k) : null),
+        getAll: ks => Object.fromEntries(ks.filter(k => cache.has(k)).map(k => [k, cache.get(k)])),
         put: (k, v) => { cache.set(k, v); },
+        putAll: o => { for (const k in o) cache.set(k, o[k]); },
         remove: k => { cache.delete(k); }
       })
     },

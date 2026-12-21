@@ -571,3 +571,20 @@ test('Phase 2: an uncertain capture (needs review) does not send an iPhone budge
   const s = cap(gas, 1, F.F1); // fictitious fixture, Rp25,000 at KOPI SEJAHTERA
   assert.match(s.notify || '', /83%/);
 });
+
+test('speed: read requests use the table cache; writes invalidate it; fresh bypasses it', () => {
+  const gas = fresh();
+  gas.call('tx.create', { amount: 10000, direction: 'out', account_id: 'cash', category_id: 'makan', merchant: 'A' });
+  assert.equal(gas.call('tx.list', {}).data.total, 1);           // fills the cache
+  // an edit made directly in the spreadsheet is not seen by cached reads ...
+  const sh = gas.ss.getSheetByName('Transactions');
+  const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  sh.getRange(2, h.indexOf('status') + 1, 1, 1).setValues([['void']]);
+  assert.equal(gas.call('tx.list', {}).data.total, 1);
+  // ... until a Refresh (fresh) ... (the list hides void rows)
+  assert.equal(gas.call('tx.list', { fresh: true }).data.total, 0);
+  // ... and any write through Diana is visible right away
+  gas.call('tx.create', { amount: 20000, direction: 'out', account_id: 'cash', category_id: 'makan', merchant: 'B' });
+  const items = gas.call('tx.list', {}).data.items;
+  assert.deepEqual(items.map(t => t.merchant_raw), ['B']);
+});

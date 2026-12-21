@@ -1,6 +1,7 @@
 import { call, errorText } from '../api.js';
 import { esc, rp, fullDate } from '../format.js';
-import { $, catMap, accMap, catChips, changed, pickAccount, txDetail, toast } from '../ui.js';
+import { $, catMap, accMap, catChips, changed, pickAccount, txDetail, toast, skeletonBlock } from '../ui.js';
+import { swr, fetchFresh } from '../data.js';
 
 /**
  * Review inbox (PRD 14.5): one card at a time, one tap per transaction.
@@ -8,22 +9,26 @@ import { $, catMap, accMap, catChips, changed, pickAccount, txDetail, toast } fr
  */
 export async function render(el, ctx, route) {
   if (!ctx.boot) { try { await ctx.refresh(false); } catch { /* error shown below */ } }
-  el.innerHTML = `<h1 class="page-title">Review</h1><div id="rv"><div class="empty">Loading…</div></div>`;
+  el.innerHTML = `<h1 class="page-title">Review</h1><div id="rv">${skeletonBlock(320)}</div>`;
   let items = [], chips = {}, i = 0;
   const box = $('#rv', el);
 
-  async function load() {
-    try {
-      const res = await call('review.list');
-      if (!route.isCurrent()) return;
+  let touched = false; // after the first action the local list is the truth (no repaint from a late answer)
+  async function load(freshOnly = false) {
+    const apply = (res) => {
+      if (!route.isCurrent() || touched) return;
       items = res.items; chips = res.chips; i = 0;
       paint();
-    } catch (e) { box.innerHTML = `<div class="empty">${esc(errorText(e))}</div>`; }
+    };
+    try {
+      if (freshOnly) { touched = false; apply(await fetchFresh('review.list', {})); }
+      else await swr('review.list', {}, apply);
+    } catch (e) { if (!items.length) box.innerHTML = `<div class="empty">${esc(errorText(e))}</div>`; }
   }
 
   function paint() {
     const b = ctx.boot;
-    if (!items.length) { box.innerHTML = '<div class="empty">🎉 Nothing to review.</div>'; return; }
+    if (!items.length) { box.innerHTML = '<div class="card empty"><span class="big">🎉</span><b style="color:var(--text)">All caught up</b><br>Diana will ask here when it isn\'t sure about a transaction.</div>'; return; }
     if (i >= items.length) i = 0;
     const it = items[i], t = it.tx;
     const acc = accMap(b)[t.account_id] || { name: t.account_id };
@@ -47,11 +52,12 @@ export async function render(el, ctx, route) {
         <button class="chip" data-a="allcats">More…</button></div>
         ${t.direction === 'out' && ['bank', 'ewallet'].includes(it.account_type) ? '<div class="btn-row"><button class="btn ghost" data-a="topup">Top-up / transfer to my own account</button></div>' : ''}`;
     }
-    box.innerHTML = `<p class="muted small">${i + 1} of ${items.length}</p>
+    box.innerHTML = `<p class="muted small" style="margin:-6px 2px 8px">${i + 1} of ${items.length} · swipe to skip</p>
+      <div class="review-progress">${items.slice(0, 12).map((_, k) => `<i class="${k <= i ? 'on' : ''}"></i>`).join('')}</div>
       <div class="card review-card" id="card">
         <div class="amount-display num ${t.direction === 'in' ? 'in' : 'out'}">${t.direction === 'in' ? '+' : '−'}${rp(t.amount)}</div>
-        <div class="t1" style="text-align:center">${esc(t.merchant_raw || '(no merchant)')}</div>
-        <div class="t2 muted" style="text-align:center">${esc(acc.name)} · ${esc(fullDate(t.occurred_at))}${cat ? ' · now: ' + esc(cat.icon + ' ' + cat.name) : ''}</div>
+        <div style="text-align:center;font-size:18px;font-weight:700;letter-spacing:-0.015em">${esc(t.merchant_raw || 'No merchant name')}</div>
+        <div class="small muted" style="text-align:center;margin-top:2px">${esc(acc.name)} · ${esc(fullDate(t.occurred_at))}</div>
         ${it.snippet ? `<pre class="raw small">${esc(it.snippet)}</pre>` : ''}
         ${actions}
         <div class="btn-row"><button class="btn ghost" data-a="detail">Details</button><button class="btn ghost" data-a="skip">Skip ›</button></div>
@@ -61,9 +67,10 @@ export async function render(el, ctx, route) {
 
   async function act(action, data, msg, reload) {
     try {
+      touched = true;
       await call(action, data);
       toast(msg);
-      if (reload) await load(); else { items.splice(i, 1); paint(); }
+      if (reload) await load(true); else { items.splice(i, 1); paint(); }
       changed();
     } catch (e) { toast(errorText(e)); }
   }
