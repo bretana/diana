@@ -175,7 +175,10 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   (`settings.fixed_categories`: cicilan, keluarga, tagihan, tabungan, pajak, renovasi). Home "Left to spend" = day-to-day
   (non-fixed) budgets only, per day capped by Safe to spend; "Set aside before payday" card → `#/plan`; card guard notices
   (card interest/fees in 60 days; card spending > day-to-day left). New categories `renovasi` (Home Renovation), `pajak` (Taxes), `sewa` (Rent, Rp1M). Charity (sedekah) is part of Family & Social (keluarga Rp2M = parents 1.5M + charity 0.5M); the short-lived `sedekah` category was deactivated.
-  Sheets close by dragging down (handle, or content scrolled to top); the page behind is scroll-locked while a sheet is open.
+  Sheets close by dragging down (claimed on the FIRST touchmove, else iOS starts its own scroll and ignores preventDefault),
+  a ✕ button, or the backdrop; the page behind is scroll-locked while a sheet is open. New app versions reload by
+  themselves (controllerchange → reload at a safe moment; `reg.update()` each time the app comes back to the foreground).
+  Budgets have optional `from_period` (row counts only from that period on; `Svc.budgetsFor`): Rent Rp1M from P2027-01.
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's

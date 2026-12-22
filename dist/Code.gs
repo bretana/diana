@@ -1559,7 +1559,7 @@ var DianaSchema = (function () {
       ['sample_text', 'str']
     ],
     Budgets: [
-      ['category_id', 'str'], ['limit', 'int'], ['active', 'bool'], ['updated_at', 'dt']
+      ['category_id', 'str'], ['limit', 'int'], ['active', 'bool'], ['updated_at', 'dt'], ['from_period', 'str']
     ],
     Periods: [
       ['id', 'str'], ['start_at', 'dt'], ['end_at', 'dt'], ['start_reason', 'str'], ['salary_tx_id', 'str']
@@ -3388,9 +3388,9 @@ var Insights = (function () {
     return p.id === periodId ? { period: p, isCurrent: false } : { period: cur, isCurrent: true };
   }
 
-  function budgetLimits() {
+  function budgetLimits(periodId) {
     var m = {};
-    Repo.all('Budgets').forEach(function (b) { if (b.active !== false && String(b.active) !== 'false' && b.limit > 0) m[b.category_id] = b.limit; });
+    Svc.budgetsFor(periodId).forEach(function (b) { if (b.active !== false && String(b.active) !== 'false' && b.limit > 0) m[b.category_id] = b.limit; });
     return m;
   }
 
@@ -3409,7 +3409,7 @@ var Insights = (function () {
     var prev = DianaPeriod.previousOf(Repo.all('Periods'), f.period, Repo.settings());
     return DianaInsights.compute({
       txs: txs, charges: Repo.all('InstallmentCharges'), cats: Svc.categoriesById(), period: f.period, previous: prev,
-      isCurrent: f.isCurrent, now: now, budgetLimits: budgetLimits(), accounts: accountsWithBalance(live),
+      isCurrent: f.isCurrent, now: now, budgetLimits: budgetLimits(f.period.id), accounts: accountsWithBalance(live),
       installments: Recon.installmentRows(now), settings: Repo.settings()
     });
   }
@@ -3624,7 +3624,7 @@ var Plan = (function () {
     var use = useFor(period.id);
     var prev = DianaPeriod.previousOf(stored, period, settings);
     var prevUse = useFor(prev.id);
-    var rows = DianaBudget.rows(use, Repo.all('Budgets'), Repo.all('Categories')).map(function (r) {
+    var rows = DianaBudget.rows(use, Svc.budgetsFor(period.id), Repo.all('Categories')).map(function (r) {
       r.prev_used = prevUse.by_category[r.category_id] || 0;
       return r;
     });
@@ -3717,7 +3717,7 @@ var Plan = (function () {
     var cur = Svc.currentPeriod(now);
     var txs = Repo.all('Transactions');
     var use = useFor(cur.id);
-    var budgets = Repo.all('Budgets');
+    var budgets = Svc.budgetsFor(cur.id);
     var limits = {};
     budgets.forEach(function (b) { if (b.active !== false && b.limit > 0) limits[b.category_id] = b.limit; });
 
@@ -3782,7 +3782,7 @@ var Plan = (function () {
   /** Bootstrap extras: every category with a budget, most used first (Home shows the top 4 and the total). */
   function homeBudgets(periodId) {
     var use = useFor(periodId);
-    return DianaBudget.rows(use, Repo.all('Budgets'), Repo.all('Categories'))
+    return DianaBudget.rows(use, Svc.budgetsFor(periodId), Repo.all('Categories'))
       .filter(function (r) { return r.limit; });
   }
 
@@ -5034,11 +5034,16 @@ var Svc = (function () {
    * channel 'notify' (iPhone notification from the capture reply) or 'app' (PWA banner + next digest).
    * Returns the text of the most important new alert, or null.
    */
+  /** Budget rows in force in a period: a row with from_period (e.g. rent from P2027-01) starts in that period. */
+  function budgetsFor(periodId) {
+    return Repo.all('Budgets').filter(function (b) { return !b.from_period || !periodId || String(b.from_period) <= String(periodId); });
+  }
+
   function budgetCheck(periodId, channel) {
     if (!periodId) return null;
     var settings = Repo.settings();
     var use = DianaBudget.usage(Repo.all('Transactions'), periodId, Repo.all('InstallmentCharges'));
-    var res = DianaBudget.check(use, Repo.all('Budgets'), Repo.all('AlertsSent'), periodId, settings);
+    var res = DianaBudget.check(use, budgetsFor(periodId), Repo.all('AlertsSent'), periodId, settings);
     res.clear.slice().sort(function (a, b) { return b._row - a._row; }).forEach(function (r) { Repo.removeRow('AlertsSent', r); });
     if (!res.send.length) return null;
     var now = DianaUtil.nowIso();
@@ -5206,7 +5211,7 @@ var Svc = (function () {
   }
 
   return {
-    text: text, activeAccounts: activeAccounts, accountById: accountById, categoriesById: categoriesById,
+    budgetsFor: budgetsFor, text: text, activeAccounts: activeAccounts, accountById: accountById, categoriesById: categoriesById,
     catCtx: catCtx, templates: templates, parseCtx: parseCtx, fullText: fullText, statusFor: statusFor,
     categorizeParse: categorizeParse, buildFromParse: buildFromParse, insertTx: insertTx, updateTx: updateTx,
     appendRaw: appendRaw, billFor: billFor, billPaylaterIds: billPaylaterIds, billPayment: billPayment, internalPatch: internalPatch, makeTopup: makeTopup, pairTransfer: pairTransfer,

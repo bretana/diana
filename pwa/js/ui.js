@@ -51,7 +51,7 @@ export function closeAllSheets() {
 export function sheet(html, { onClose } = {}) {
   const back = document.createElement('div');
   back.className = 'sheet-back';
-  back.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="sheet-grab" aria-hidden="true"></div>${html}</div>`;
+  back.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="sheet-grab" aria-hidden="true"></div><button class="sheet-x" data-close aria-label="Close">✕</button>${html}</div>`;
   const el = back.querySelector('.sheet');
   let closed = false;
   const close = () => {
@@ -69,32 +69,38 @@ export function sheet(html, { onClose } = {}) {
   // the dimmed area never scrolls the page behind
   back.addEventListener('touchmove', (e) => { if (e.target === back) e.preventDefault(); }, { passive: false });
 
-  // drag down to dismiss
-  let startY = 0, startT = 0, dy = 0, dragging = false, armed = false;
+  // drag down to dismiss. iOS decides on the FIRST touchmove whether the content scrolls (or bounces);
+  // after that preventDefault is ignored. So a downward move at the top is claimed at once.
+  let startY = 0, lastY = 0, lastT = 0, speed = 0, dy = 0, dragging = false, armed = false;
   el.addEventListener('touchstart', (e) => {
-    if (e.touches.length !== 1) return;
-    startY = e.touches[0].clientY; startT = Date.now(); dy = 0; dragging = false;
-    armed = e.target.closest('.sheet-grab') || el.scrollTop <= 0;
+    if (e.touches.length !== 1) { armed = false; return; }
+    startY = lastY = e.touches[0].clientY; lastT = Date.now(); dy = 0; speed = 0; dragging = false;
+    armed = !!e.target.closest('.sheet-grab, .sheet-x, h3') || el.scrollTop <= 0;
   }, { passive: true });
   el.addEventListener('touchmove', (e) => {
     if (!armed) return;
-    const d = e.touches[0].clientY - startY;
+    const y = e.touches[0].clientY, d = y - startY;
     if (!dragging) {
-      if (d > 6 && (el.scrollTop <= 0 || e.target.closest('.sheet-grab'))) { dragging = true; el.style.transition = 'none'; }
-      else if (d < -6) { armed = false; return; }
+      if (d > 0 && (el.scrollTop <= 0 || e.target.closest('.sheet-grab, h3'))) {
+        dragging = true;
+        el.style.transition = 'none';
+        document.activeElement?.blur?.(); // the keyboard would fight the drag
+      } else if (d < 0) { armed = false; return; } // scrolling the content up: leave it to iOS
       else return;
     }
+    if (e.cancelable) e.preventDefault();
+    const now = Date.now();
+    speed = (y - lastY) / Math.max(1, now - lastT); lastY = y; lastT = now;
     dy = Math.max(0, d);
-    e.preventDefault(); // the sheet moves, not its content
     el.style.transform = `translateY(${dy}px)`;
     back.style.background = `rgba(0,0,0,${0.32 * Math.max(0, 1 - dy / el.offsetHeight)})`;
   }, { passive: false });
   const end = () => {
+    armed = false;
     if (!dragging) return;
-    dragging = false; armed = false;
-    const fast = dy / Math.max(1, Date.now() - startT) > 0.5;
-    if (dy > Math.min(140, el.offsetHeight * 0.3) || (fast && dy > 30)) { close(); return; }
-    el.style.transition = 'transform .2s ease';
+    dragging = false;
+    if (dy > Math.min(120, el.offsetHeight * 0.25) || (speed > 0.45 && dy > 20)) { close(); return; }
+    el.style.transition = 'transform .22s cubic-bezier(.2,.9,.3,1)';
     el.style.transform = '';
     back.style.background = '';
   };

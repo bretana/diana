@@ -174,7 +174,22 @@ window.addEventListener('hashchange', render);
 
 async function start() {
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    // a new version takes over: reload once, at a safe moment (no open sheet, not typing a new transaction)
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloadWanted = false;
+    const reloadIfSafe = () => {
+      if (!reloadWanted) return;
+      if (document.querySelector('.sheet-back') || currentRoute().name === 'add') return;
+      reloadWanted = false;
+      location.reload();
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) { reloadWanted = true; reloadIfSafe(); } });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reloadIfSafe(); });
+    window.addEventListener('hashchange', reloadIfSafe);
+    navigator.serviceWorker.register('sw.js').then((reg) => {
+      // iOS keeps a home-screen app alive in the background: look for a new version each time it comes back
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    }).catch(() => {});
   }
   if (setupDone()) {
     // start loading while the PIN is typed: last known data first, the fresh copy in parallel

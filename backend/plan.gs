@@ -22,7 +22,7 @@ var Plan = (function () {
     var use = useFor(period.id);
     var prev = DianaPeriod.previousOf(stored, period, settings);
     var prevUse = useFor(prev.id);
-    var rows = DianaBudget.rows(use, Repo.all('Budgets'), Repo.all('Categories')).map(function (r) {
+    var rows = DianaBudget.rows(use, Svc.budgetsFor(period.id), Repo.all('Categories')).map(function (r) {
       r.prev_used = prevUse.by_category[r.category_id] || 0;
       return r;
     });
@@ -115,7 +115,7 @@ var Plan = (function () {
     var cur = Svc.currentPeriod(now);
     var txs = Repo.all('Transactions');
     var use = useFor(cur.id);
-    var budgets = Repo.all('Budgets');
+    var budgets = Svc.budgetsFor(cur.id);
     var limits = {};
     budgets.forEach(function (b) { if (b.active !== false && b.limit > 0) limits[b.category_id] = b.limit; });
 
@@ -180,7 +180,7 @@ var Plan = (function () {
   /** Bootstrap extras: every category with a budget, most used first (Home shows the top 4 and the total). */
   function homeBudgets(periodId) {
     var use = useFor(periodId);
-    return DianaBudget.rows(use, Repo.all('Budgets'), Repo.all('Categories'))
+    return DianaBudget.rows(use, Svc.budgetsFor(periodId), Repo.all('Categories'))
       .filter(function (r) { return r.limit; });
   }
 

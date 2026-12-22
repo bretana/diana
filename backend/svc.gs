@@ -105,11 +105,16 @@ var Svc = (function () {
    * channel 'notify' (iPhone notification from the capture reply) or 'app' (PWA banner + next digest).
    * Returns the text of the most important new alert, or null.
    */
+  /** Budget rows in force in a period: a row with from_period (e.g. rent from P2027-01) starts in that period. */
+  function budgetsFor(periodId) {
+    return Repo.all('Budgets').filter(function (b) { return !b.from_period || !periodId || String(b.from_period) <= String(periodId); });
+  }
+
   function budgetCheck(periodId, channel) {
     if (!periodId) return null;
     var settings = Repo.settings();
     var use = DianaBudget.usage(Repo.all('Transactions'), periodId, Repo.all('InstallmentCharges'));
-    var res = DianaBudget.check(use, Repo.all('Budgets'), Repo.all('AlertsSent'), periodId, settings);
+    var res = DianaBudget.check(use, budgetsFor(periodId), Repo.all('AlertsSent'), periodId, settings);
     res.clear.slice().sort(function (a, b) { return b._row - a._row; }).forEach(function (r) { Repo.removeRow('AlertsSent', r); });
     if (!res.send.length) return null;
     var now = DianaUtil.nowIso();
@@ -277,7 +282,7 @@ var Svc = (function () {
   }
 
   return {
-    text: text, activeAccounts: activeAccounts, accountById: accountById, categoriesById: categoriesById,
+    budgetsFor: budgetsFor, text: text, activeAccounts: activeAccounts, accountById: accountById, categoriesById: categoriesById,
     catCtx: catCtx, templates: templates, parseCtx: parseCtx, fullText: fullText, statusFor: statusFor,
     categorizeParse: categorizeParse, buildFromParse: buildFromParse, insertTx: insertTx, updateTx: updateTx,
     appendRaw: appendRaw, billFor: billFor, billPaylaterIds: billPaylaterIds, billPayment: billPayment, internalPatch: internalPatch, makeTopup: makeTopup, pairTransfer: pairTransfer,

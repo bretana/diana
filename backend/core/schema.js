@@ -39,7 +39,7 @@ var DianaSchema = (function () {
       ['sample_text', 'str']
     ],
     Budgets: [
-      ['category_id', 'str'], ['limit', 'int'], ['active', 'bool'], ['updated_at', 'dt']
+      ['category_id', 'str'], ['limit', 'int'], ['active', 'bool'], ['updated_at', 'dt'], ['from_period', 'str']
     ],
     Periods: [
       ['id', 'str'], ['start_at', 'dt'], ['end_at', 'dt'], ['start_reason', 'str'], ['salary_tx_id', 'str']

@@ -850,3 +850,17 @@ test('plan.* routes: payment, goal, saving, pause; Safe to spend follows', () =>
   v = gas.call('plan.remove', { id: g.id }).data;
   assert.equal(v.goals.length, 0);
 });
+
+test('a budget with from_period starts in that period', () => {
+  const gas = fresh();
+  gas.call('budget.set', { category_id: 'sewa', limit: 1000000 });
+  const pid = gas.call('bootstrap', { fresh: true }).data.period.id;
+  let rows = gas.call('bootstrap', { fresh: true }).data.budgets;
+  assert.ok(rows.some((r) => r.category_id === 'sewa'));
+  const n = pid.replace(/\d{4}-\d{2}$/, (ym) => { const [y, m] = ym.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; });
+  gas.g.Repo.update('Budgets', 'sewa', { from_period: n }, 'category_id');
+  gas.g.Repo.readCacheBust();
+  rows = gas.call('bootstrap', { fresh: true }).data.budgets;
+  assert.ok(!rows.some((r) => r.category_id === 'sewa'), 'rent not budgeted before its start period');
+  assert.ok(!gas.call('bootstrap', { fresh: true }).data.safe.fixed_rows.some((r) => r.category_id === 'sewa'));
+});

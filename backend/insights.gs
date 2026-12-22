@@ -11,9 +11,9 @@ var Insights = (function () {
     return p.id === periodId ? { period: p, isCurrent: false } : { period: cur, isCurrent: true };
   }
 
-  function budgetLimits() {
+  function budgetLimits(periodId) {
     var m = {};
-    Repo.all('Budgets').forEach(function (b) { if (b.active !== false && String(b.active) !== 'false' && b.limit > 0) m[b.category_id] = b.limit; });
+    Svc.budgetsFor(periodId).forEach(function (b) { if (b.active !== false && String(b.active) !== 'false' && b.limit > 0) m[b.category_id] = b.limit; });
     return m;
   }
 
@@ -32,7 +32,7 @@ var Insights = (function () {
     var prev = DianaPeriod.previousOf(Repo.all('Periods'), f.period, Repo.settings());
     return DianaInsights.compute({
       txs: txs, charges: Repo.all('InstallmentCharges'), cats: Svc.categoriesById(), period: f.period, previous: prev,
-      isCurrent: f.isCurrent, now: now, budgetLimits: budgetLimits(), accounts: accountsWithBalance(live),
+      isCurrent: f.isCurrent, now: now, budgetLimits: budgetLimits(f.period.id), accounts: accountsWithBalance(live),
       installments: Recon.installmentRows(now), settings: Repo.settings()
     });
   }
