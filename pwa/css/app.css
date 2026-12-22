@@ -130,7 +130,7 @@ html.syncing .spin-when-syncing svg { animation: spin 0.9s linear infinite; }
 /* three small numbers in one card */
 .trio { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); margin-top: 12px; }
 .trio > div, .trio > a { padding: 14px 14px 12px; }
-.trio-link { display: block; color: inherit; }
+.trio-link { cursor: pointer; }
 .trio > a + div, .trio > div + a { border-left: 1px solid var(--line); }
 .trio > div + div { border-left: 1px solid var(--line); }
 .trio .label { font-size: 12px; color: var(--muted); font-weight: 500; }
@@ -356,3 +356,10 @@ a.pace { display: block; color: var(--muted); }
 .sheet-body .btn-row:has(> [data-close]:only-child) { display: none; }
 .sheet-backbtn { border: 0; background: none; cursor: pointer; font-weight: 500; }
 .sheet-backbtn:focus { outline: none; }
+/* Home: Balance card */
+.bal-card { display: block; color: inherit; margin-top: 12px; }
+.bal-card .safe-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+.bal-card .label { font-weight: 600; }
+.bal-card .value { font-size: 18px; font-weight: 700; }
+.bal-row { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; padding: 3px 0; }
+.bal-row.muted { color: var(--muted); }

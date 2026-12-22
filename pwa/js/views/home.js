@@ -29,6 +29,7 @@ export async function render(el, ctx, route) {
     $('#refreshBtn', el)?.addEventListener('click', () => load(true));
     $('#safeBtn', el)?.addEventListener('click', (e) => { e.preventDefault(); safeSheet(b); });
     $('#spentBtn', el)?.addEventListener('click', (e) => { e.preventDefault(); spentPage(b); });
+    $('#savedBtn', el)?.addEventListener('click', (e) => { e.preventDefault(); savedPage(b); });
   };
 
   const load = async (fresh) => {
@@ -94,6 +95,34 @@ function heroCard(b) {
 }
 
 /** Cash view (the budget follows purchase dates; this shows what is really left after card debt and bills). */
+/** Money in my accounts right now (expected balances), card debt underneath. Tap → Accounts. */
+function balanceCard(b) {
+  const x = b.safe;
+  if (!x || !(x.cash_rows || []).length) return '';
+  const rows = x.cash_rows.map((r) => `<div class="bal-row"><span>${esc(r.name)}</span><span class="num">${rp(r.amount)}</span></div>`).join('');
+  const debt = (x.debt_rows || []).map((r) => `<div class="bal-row muted"><span>${esc(r.name)} owed</span><span class="num">−${rp(r.amount)}</span></div>`).join('');
+  return `<a class="card bal-card" href="#/accounts">
+    <div class="safe-top"><span class="label">Balance</span><span class="num value">${rp(x.cash)}</span></div>
+    ${rows}${debt}
+  </a>`;
+}
+
+/** "Saved" explained: it is this period's income minus spending, not a balance. */
+function savedPage(b) {
+  const s = b.summary, paid = b.safe?.debt_paid || 0;
+  const line = (l, v, strong) => `<div class="row"><span class="main"><div class="t1"${strong ? ' style="font-weight:700"' : ''}>${l}</div></span><span class="num"${strong ? ' style="font-weight:700"' : ''}>${v}</span></div>`;
+  sheet(`<h3>${s.net >= 0 ? 'Saved' : 'Short'}</h3>
+    <p class="small muted" style="margin-top:-6px">${esc(b.period.label)}</p>
+    <div class="list" style="margin-top:12px">
+      ${line('Income this period', rp(s.in))}
+      ${line('Spent this period', '−' + rp(s.out))}
+      ${line(s.net >= 0 ? 'Saved' : 'Short', rp(Math.abs(s.net)), true)}
+      ${paid ? line('Paid card bills for earlier spending', '−' + rp(paid)) + line('Cash kept', rp(s.net - paid), true) : ''}
+    </div>
+    <p class="help">This is what this period's income left after this period's spending. It is not your balance: your balance also holds money from before payday, and paying a card bill lowers it although that spending was counted in an earlier month.</p>
+    ${b.safe ? `<div class="list">${line('Balance in your accounts now', rp(b.safe.cash), true)}</div>` : ''}`);
+}
+
 function safeCard(b) {
   const x = b.safe;
   if (!x) return '';
@@ -251,16 +280,16 @@ function view(b, error, queued) {
   </div>
   ${error ? `<div class="banner danger" style="margin-top:10px">⚠️ ${esc(error)} · showing data from ${esc(relTime(b.now))}</div>` : ''}
   <div style="margin-top:12px">${heroCard(b)}</div>
+  ${balanceCard(b)}
   ${safeCard(b)}
   ${asideCard(b, cats)}
   ${notices(b, queued)}
   <div class="trio">
-    <a href="#" id="spentBtn" class="trio-link"><div class="label">Spent ›</div><div class="value num">${rpShort(s.out)}</div></a>
+    <div id="spentBtn" class="trio-link" role="button" tabindex="0"><div class="label">Spent ›</div><div class="value num">${rpShort(s.out)}</div></div>
     <div><div class="label">Income</div><div class="value num" style="color:var(--in)">${rpShort(s.in)}</div></div>
-    ${s.in ? `<div><div class="label">${s.net >= 0 ? 'Saved' : 'Short'}</div><div class="value num" ${s.net < 0 ? 'style="color:var(--danger)"' : ''}>${rpShort(Math.abs(s.net))}</div></div>`
+    ${s.in ? `<div id="savedBtn" class="trio-link" role="button" tabindex="0"><div class="label">${s.net >= 0 ? 'Saved' : 'Short'} ›</div><div class="value num" ${s.net < 0 ? 'style="color:var(--danger)"' : ''}>${rpShort(Math.abs(s.net))}</div></div>`
       : `<div><div class="label">Today</div><div class="value num">${rpShort(s.today_out)}</div></div>`}
   </div>
-  ${s.in && b.safe && b.safe.debt_paid ? `<p class="small muted" style="margin:8px 4px 0">${rpShort(b.safe.debt_paid)} of it paid card bills for earlier spending · cash kept <b>${rpShort(s.net - b.safe.debt_paid)}</b></p>` : ''}
   <a class="pace" href="#/insights">At this pace you'll spend about <b>${rpShort(s.projection)}</b> by the end of the period. <span class="link">Insights ›</span></a>
   ${budgetsSection(b, cats)}
   ${topCategories(b, cats)}

@@ -181,6 +181,8 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   themselves (controllerchange → reload at a safe moment; `reg.update()` each time the app comes back to the foreground).
   Budgets have optional `from_period` (row counts only from that period on; `Svc.budgetsFor`): Rent Rp1M from P2027-01.
   Home "Spent ›" opens where the money went (all categories, `summary.spent_by_category`) → a category → its transactions.
+  Home "Balance" card (own accounts' balances + card debt, → Accounts); "Saved ›" explains Saved = income − spending this period
+  (not a balance). Trio items are plain divs (an <a> lost its padding when an old cached CSS met new JS).
   Budget keeps the chosen period in the address (`#/budget/P2026-11`); redraws after an edit keep the scroll position.
   Web App Version 24 (2026-12-22 17:35). Account `bca_tapres` = TAPRES 4589845975 in the BCA portfolio report = the owner's
   BCA RDN for Ajaib (stock-trading cash), NOT a locked savings plan; renamed "BCA RDN (Ajaib)" and deactivated (owner moved
