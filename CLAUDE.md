@@ -111,7 +111,7 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   interest = extra `installment_parent` tx on the debt account + charges in Bank Fees, spread monthly (owner's
   choice). Owner uses Kredivo and the BCA credit card: their parser templates need REAL texts from the Raw Inbox.
   Sunday digest + Home notice remind the weekly check. Waiting for the owner's acceptance.
-- **Phase 4 (insights & extras) built (2026-12-22, Web App Version 14)**, owner asked for it before accepting Phase 3 on the
+- **Phase 4 (insights & extras) built (2026-12-22, Web App Version 14, deployed 2026-12-22 10:23)**, owner asked for it before accepting Phase 3 on the
   iPhone. `core/insights.js` + `insights.gs`: Insights screen (`insights.get`, Home "Insights ›" link + More) with all 11
   PRD §12 items; "spent" = budget rules; chart/average without exclude_from_avg rows; projection vs budget uses only
   budgeted categories. Subscriptions: same merchant, amount ±5%, 25–35 days apart, ≥ 2 times, last ≤ 40 days ago, next =
