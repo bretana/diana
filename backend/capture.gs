@@ -252,6 +252,13 @@ var Capture = (function () {
     var pair = DianaMatch.transferPair(tx, txs, E.pairMs);
     if (pair) { Svc.pairTransfer(tx, pair.tx, pair.fee, 'system'); return; }
 
+    // paying the credit card from the bank: the card sends no notice of its own, so record the card side now
+    var to = result.counterpart_hint && accounts.filter(function (a) { return a.id === result.counterpart_hint; })[0];
+    if (to && to.type === 'credit_card' && tx.type === 'transfer_internal' && tx.direction === 'out' && !tx.linked_id) {
+      Svc.makeTopup(tx, to.id, { rawId: raw.id, label: 'Card payment' });
+      return;
+    }
+
     var waiting = DianaMatch.waitingContextFor(tx, raws, E.contextMs);
     if (waiting) {
       applyContext(tx, waiting.parse_result_json.context || DianaMatch.contextInfo(waiting.source_app, ''), waiting.id,

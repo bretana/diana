@@ -142,6 +142,12 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   Rekening.") had no template; the generic parser read them as `out` (spending). Added `tpl_mybca_received` / `tpl_mbca_pemasukan`
   (direction in). Raw Inbox → "Read again" (`raw.reparse {id, force:true}`) voids the tx a notice made and re-parses all its
   notices (refused if the owner edited it / linked / statement-matched). The 30.5M row was fixed this way.
+- **Card / Kredivo payment double count fixed (2026-12-22, Web App Version 17)**: real texts — mBCA "Pengeluaran sebesar IDR
+  4,882,396.00 di kategori Pembayaran Kartu Kredit/Paylater BCA.", myBCA "You spent IDR 4,882,396.00 at Credit Card/Paylater BCA
+  Payment." (the words "Credit Card" sent the myBCA copy to bca_cc, so the cross-app merge missed), Kredivo "Pembayaranmu sejumlah
+  Rp887.641 sudah kami terima dan akan diproses …" (read as pending spending). Now: myBCA templates are fixed to account `bca`;
+  plain templates still run the type words (card payment → transfer to bca_cc, card side created at once since the card sends no
+  notice); `tpl_kredivo_payment_in` (in, transfer_internal, status success) pairs with the bank `out`. Templates may carry `status`.
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's

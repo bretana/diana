@@ -179,7 +179,7 @@ var Svc = (function () {
     var inTx = DianaTx.build({
       id: Repo.newId('tx'), now: DianaUtil.nowIso(), occurred_at: outTx.occurred_at,
       account_id: toAccountId, direction: 'in', type: 'transfer_internal', amount: outTx.amount,
-      merchant_raw: 'Top-up from ' + (from ? from.name : outTx.account_id),
+      merchant_raw: (opts.label ? opts.label + ' from ' : 'Top-up from ') + (from ? from.name : outTx.account_id),
       category_id: 'transfer_internal', category_source: 'default', confidence: 1, status: 'confirmed',
       source: opts.source || 'notification', raw_ids: opts.rawId || '', linked_id: outTx.id,
       note: opts.note || ''
@@ -188,7 +188,7 @@ var Svc = (function () {
     var to = accountById(toAccountId);
     var outPatch = internalPatch({ status: 'confirmed', linked_id: inTx.id });
     if (!outTx.merchant_raw || DianaCategorize.isGenericMerchant(outTx.merchant_norm)) {
-      outPatch.merchant_raw = 'Top-up to ' + (to ? to.name : toAccountId);
+      outPatch.merchant_raw = (opts.label ? opts.label + ' to ' : 'Top-up to ') + (to ? to.name : toAccountId);
       outPatch.merchant_norm = DianaUtil.normalizeMerchant(outPatch.merchant_raw);
     }
     var out = updateTx(outTx.id, outPatch, opts.actor, 'topup_pair');

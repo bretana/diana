@@ -786,3 +786,28 @@ test('real BCA incoming transfer (22 Dec): recorded once as money in; an old wro
   assert.equal(live[0].amount, 30540592);
   assert.equal(live[0].type, 'income');
 });
+
+test('real BCA credit card payment (22 Dec): myBCA + mBCA = one transfer from BCA to the card, not spending', () => {
+  const gas = fresh();
+  cap(gas, 0, { source_app: 'mBCA', title: 'BCA mobile', body: 'Financial Diary: Pengeluaran sebesar IDR 4,882,396.00 di kategori Pembayaran Kartu Kredit/Paylater BCA.' });
+  cap(gas, 0, { source_app: 'myBCA', title: 'Financial Diary', body: 'You spent IDR 4,882,396.00 at Credit Card/Paylater BCA Payment.' });
+  const live = txs(gas).filter(t => t.status !== 'void');
+  assert.equal(live.length, 2, JSON.stringify(live.map(t => [t.account_id, t.direction, t.type])));
+  const out = live.find(t => t.account_id === 'bca'), inn = live.find(t => t.account_id === 'bca_cc');
+  assert.deepEqual([out.direction, out.type, out.amount], ['out', 'transfer_internal', 4882396]);
+  assert.deepEqual([inn.direction, inn.type, inn.amount], ['in', 'transfer_internal', 4882396]);
+  assert.equal(out.linked_id, inn.id);
+  assert.equal(out.merchant_raw, 'Card payment to BCA Credit Card');
+});
+
+test('real Kredivo repayment from BCA (22 Dec): bank out + Kredivo notice = one transfer pair', () => {
+  const gas = fresh();
+  cap(gas, 0, { source_app: 'myBCA', title: 'Financial Diary', body: 'You spent IDR 887,641.00 at Payment.' });
+  cap(gas, 0, { source_app: 'mBCA', title: 'BCA mobile', body: 'Financial Diary: Pengeluaran sebesar IDR 887,641.00 di kategori Pembayaran.' });
+  cap(gas, 0, { source_app: 'Kredivo', title: 'Terima kasih telah membayar', body: 'Pembayaranmu sejumlah Rp887.641 sudah kami terima dan akan diproses dalam waktu 3 jam ke depan ya.' });
+  const live = txs(gas).filter(t => t.status !== 'void');
+  assert.equal(live.length, 2, JSON.stringify(live.map(t => [t.account_id, t.direction, t.type])));
+  const out = live.find(t => t.account_id === 'bca'), inn = live.find(t => t.account_id === 'kredivo');
+  assert.deepEqual([out.type, inn.type, inn.direction], ['transfer_internal', 'transfer_internal', 'in']);
+  assert.equal(out.linked_id, inn.id);
+});

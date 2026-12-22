@@ -2,7 +2,7 @@
  * Diana — per-app parser templates (PRD 6.7, 8.2 step 1). PURE.
  *
  * A template: { id, source_app (comma list), name, match_regex, field_map_json, direction, type_hint,
- *               account_id, priority, active, sample_text }
+ *               account_id, priority, active, sample_text, status? (fixed status instead of reading words like "diproses") }
  * field_map_json maps a field to a capture group number: { amount: 1, merchant: 2, bank_category: 2,
  * topup_from: 2, balance: 3 }. The regex runs case-insensitively on "title \n subtitle \n body".
  *
@@ -15,7 +15,7 @@ var DianaTemplates = (function () {
       // myBCA "Financial Diary": "You spent IDR 50,000.00 at Payment." / "You spent IDR 50.00 at Account Transfer."
       id: 'tpl_mybca_spent', source_app: 'myBCA', name: 'myBCA Financial Diary (spent)',
       match_regex: 'You spent IDR\\s?([0-9][0-9.,]*) at (.+?)\\.?\\s*$',
-      field_map_json: { amount: 1, bank_category: 2 }, direction: 'out', type_hint: 'expense', account_id: '',
+      field_map_json: { amount: 1, bank_category: 2 }, direction: 'out', type_hint: 'expense', account_id: 'bca',
       priority: 10, active: true, sample_text: 'You spent IDR 50,000.00 at Payment.'
     },
     {
@@ -29,7 +29,7 @@ var DianaTemplates = (function () {
       // myBCA (22 Dec 2026): "You received IDR 30,540,592.00 from ****IVO ****NCE *N at Account Transfer category."
       id: 'tpl_mybca_received', source_app: 'myBCA', name: 'myBCA Financial Diary (received)',
       match_regex: 'You received IDR\\s?([0-9][0-9.,]*)(?: from (.+?))?(?: at (.+?)(?: category)?)?\\.?\\s*$',
-      field_map_json: { amount: 1, merchant: 2, bank_category: 3 }, direction: 'in', type_hint: '', account_id: '',
+      field_map_json: { amount: 1, merchant: 2, bank_category: 3 }, direction: 'in', type_hint: '', account_id: 'bca',
       priority: 10, active: true, sample_text: 'You received IDR 30,540,592.00 from ****IVO ****NCE *N at Account Transfer category.'
     },
     {
@@ -38,6 +38,15 @@ var DianaTemplates = (function () {
       match_regex: 'Pemasukan sebesar IDR\\s?([0-9][0-9.,]*)(?: dari (.+?))? di kategori (.+?)\\.?\\s*$',
       field_map_json: { amount: 1, merchant: 2, bank_category: 3 }, direction: 'in', type_hint: '', account_id: 'bca',
       priority: 10, active: true, sample_text: 'Financial Diary: Pemasukan sebesar IDR 30,540,592.00 dari ****IVO ****NCE *N di kategori Transfer Rekening.'
+    },
+    {
+      // Kredivo (22 Dec 2026): title "Terima kasih telah membayar", body "Pembayaranmu sejumlah Rp887.641 sudah kami terima
+      // dan akan diproses dalam waktu 3 jam ke depan ya."  -> a repayment INTO the Kredivo debt (pairs with the bank out)
+      id: 'tpl_kredivo_payment_in', source_app: 'Kredivo', name: 'Kredivo repayment received',
+      match_regex: 'Pembayaranmu sejumlah Rp\\s?([0-9][0-9.,]*) sudah (?:kami )?terima',
+      field_map_json: { amount: 1 }, direction: 'in', type_hint: 'transfer_internal', account_id: 'kredivo',
+      status: 'success', // "sudah kami terima" — the money left the bank; "akan diproses" is only Kredivo's posting
+      priority: 10, active: true, sample_text: 'Pembayaranmu sejumlah Rp887.641 sudah kami terima dan akan diproses dalam waktu 3 jam ke depan ya.'
     },
     {
       // OVO: "Rp1.000 telah dipotong dari OVO Cash untuk biaya top up dari Bank BCA"

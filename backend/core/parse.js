@@ -176,7 +176,8 @@ var DianaParse = (function () {
     var isBank = acc && acc.type === 'bank';
     if (/tarik tunai/.test(t)) return { type_hint: 'transfer_internal', counterpart_hint: 'cash' };
     if (isBank && direction === 'out') {
-      if (/pembayaran kartu kredit|bayar kartu kredit|tagihan kartu kredit/.test(t)) return { type_hint: 'transfer_internal', counterpart_hint: 'bca_cc' };
+      // mBCA "… di kategori Pembayaran Kartu Kredit/Paylater BCA." / myBCA "… at Credit Card/Paylater BCA Payment."
+      if (/pembayaran kartu kredit|bayar kartu kredit|tagihan kartu kredit|credit card(?:\/paylater)?(?: bca)? payment/.test(t)) return { type_hint: 'transfer_internal', counterpart_hint: 'bca_cc' };
       if (/kredivo/.test(t)) return { type_hint: 'transfer_internal', counterpart_hint: 'kredivo' };
     }
     if (/top ?up|isi saldo/.test(t)) return { type_hint: 'transfer_internal', counterpart_hint: findCounterpart(text, accounts || [], accountId) };
@@ -209,13 +210,19 @@ var DianaParse = (function () {
       var tm = DianaTemplates.match(ctx.templates, input.source_app, full);
       if (tm) {
         var tf = tm.fields;
-        var tst = detectStatus(full);
+        var tst = tm.template.status ? { status: String(tm.template.status) } : detectStatus(full);
         var tAccount = tm.template.account_id || app.account_id;
         var tType = tm.template.type_hint || (tf.direction === 'in' ? 'income' : 'expense');
+        var tCounter = null;
+        if (tType === 'expense' || tType === 'income') {
+          // a plain template still knows card payments, Kredivo repayments, fees … from the words in the text
+          var dt = detectType(full, tf.direction, tAccount, accounts);
+          if (dt.type_hint !== tType) { tType = dt.type_hint; tCounter = dt.counterpart_hint; }
+        }
         return assign(base, {
           kind: 'transaction', amount: tf.amount, direction: tf.direction, direction_conflict: false,
           status: tst.status, merchant_raw: tf.merchant_raw, bank_category: tf.bank_category,
-          topup_from: tf.topup_from || null, type_hint: tType, counterpart_hint: null, account_id: tAccount,
+          topup_from: tf.topup_from || null, type_hint: tType, counterpart_hint: tCounter, account_id: tAccount,
           balance_after: tf.balance_after !== null ? tf.balance_after : amt.balance_after,
           confidence: 1, template_id: tm.template.id, parser_version: 'tpl:' + tm.template.id
         });

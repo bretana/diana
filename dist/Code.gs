@@ -940,7 +940,8 @@ var DianaParse = (function () {
     var isBank = acc && acc.type === 'bank';
     if (/tarik tunai/.test(t)) return { type_hint: 'transfer_internal', counterpart_hint: 'cash' };
     if (isBank && direction === 'out') {
-      if (/pembayaran kartu kredit|bayar kartu kredit|tagihan kartu kredit/.test(t)) return { type_hint: 'transfer_internal', counterpart_hint: 'bca_cc' };
+      // mBCA "… di kategori Pembayaran Kartu Kredit/Paylater BCA." / myBCA "… at Credit Card/Paylater BCA Payment."
+      if (/pembayaran kartu kredit|bayar kartu kredit|tagihan kartu kredit|credit card(?:\/paylater)?(?: bca)? payment/.test(t)) return { type_hint: 'transfer_internal', counterpart_hint: 'bca_cc' };
       if (/kredivo/.test(t)) return { type_hint: 'transfer_internal', counterpart_hint: 'kredivo' };
     }
     if (/top ?up|isi saldo/.test(t)) return { type_hint: 'transfer_internal', counterpart_hint: findCounterpart(text, accounts || [], accountId) };
@@ -973,13 +974,19 @@ var DianaParse = (function () {
       var tm = DianaTemplates.match(ctx.templates, input.source_app, full);
       if (tm) {
         var tf = tm.fields;
-        var tst = detectStatus(full);
+        var tst = tm.template.status ? { status: String(tm.template.status) } : detectStatus(full);
         var tAccount = tm.template.account_id || app.account_id;
         var tType = tm.template.type_hint || (tf.direction === 'in' ? 'income' : 'expense');
+        var tCounter = null;
+        if (tType === 'expense' || tType === 'income') {
+          // a plain template still knows card payments, Kredivo repayments, fees … from the words in the text
+          var dt = detectType(full, tf.direction, tAccount, accounts);
+          if (dt.type_hint !== tType) { tType = dt.type_hint; tCounter = dt.counterpart_hint; }
+        }
         return assign(base, {
           kind: 'transaction', amount: tf.amount, direction: tf.direction, direction_conflict: false,
           status: tst.status, merchant_raw: tf.merchant_raw, bank_category: tf.bank_category,
-          topup_from: tf.topup_from || null, type_hint: tType, counterpart_hint: null, account_id: tAccount,
+          topup_from: tf.topup_from || null, type_hint: tType, counterpart_hint: tCounter, account_id: tAccount,
           balance_after: tf.balance_after !== null ? tf.balance_after : amt.balance_after,
           confidence: 1, template_id: tm.template.id, parser_version: 'tpl:' + tm.template.id
         });
@@ -2117,7 +2124,7 @@ var DianaTelegram = (function () {
  * Diana — per-app parser templates (PRD 6.7, 8.2 step 1). PURE.
  *
  * A template: { id, source_app (comma list), name, match_regex, field_map_json, direction, type_hint,
- *               account_id, priority, active, sample_text }
+ *               account_id, priority, active, sample_text, status? (fixed status instead of reading words like "diproses") }
  * field_map_json maps a field to a capture group number: { amount: 1, merchant: 2, bank_category: 2,
  * topup_from: 2, balance: 3 }. The regex runs case-insensitively on "title \n subtitle \n body".
  *
@@ -2130,7 +2137,7 @@ var DianaTemplates = (function () {
       // myBCA "Financial Diary": "You spent IDR 50,000.00 at Payment." / "You spent IDR 50.00 at Account Transfer."
       id: 'tpl_mybca_spent', source_app: 'myBCA', name: 'myBCA Financial Diary (spent)',
       match_regex: 'You spent IDR\\s?([0-9][0-9.,]*) at (.+?)\\.?\\s*$',
-      field_map_json: { amount: 1, bank_category: 2 }, direction: 'out', type_hint: 'expense', account_id: '',
+      field_map_json: { amount: 1, bank_category: 2 }, direction: 'out', type_hint: 'expense', account_id: 'bca',
       priority: 10, active: true, sample_text: 'You spent IDR 50,000.00 at Payment.'
     },
     {
@@ -2144,7 +2151,7 @@ var DianaTemplates = (function () {
       // myBCA (22 Dec 2026): "You received IDR 30,540,592.00 from ****IVO ****NCE *N at Account Transfer category."
       id: 'tpl_mybca_received', source_app: 'myBCA', name: 'myBCA Financial Diary (received)',
       match_regex: 'You received IDR\\s?([0-9][0-9.,]*)(?: from (.+?))?(?: at (.+?)(?: category)?)?\\.?\\s*$',
-      field_map_json: { amount: 1, merchant: 2, bank_category: 3 }, direction: 'in', type_hint: '', account_id: '',
+      field_map_json: { amount: 1, merchant: 2, bank_category: 3 }, direction: 'in', type_hint: '', account_id: 'bca',
       priority: 10, active: true, sample_text: 'You received IDR 30,540,592.00 from ****IVO ****NCE *N at Account Transfer category.'
     },
     {
@@ -2153,6 +2160,15 @@ var DianaTemplates = (function () {
       match_regex: 'Pemasukan sebesar IDR\\s?([0-9][0-9.,]*)(?: dari (.+?))? di kategori (.+?)\\.?\\s*$',
       field_map_json: { amount: 1, merchant: 2, bank_category: 3 }, direction: 'in', type_hint: '', account_id: 'bca',
       priority: 10, active: true, sample_text: 'Financial Diary: Pemasukan sebesar IDR 30,540,592.00 dari ****IVO ****NCE *N di kategori Transfer Rekening.'
+    },
+    {
+      // Kredivo (22 Dec 2026): title "Terima kasih telah membayar", body "Pembayaranmu sejumlah Rp887.641 sudah kami terima
+      // dan akan diproses dalam waktu 3 jam ke depan ya."  -> a repayment INTO the Kredivo debt (pairs with the bank out)
+      id: 'tpl_kredivo_payment_in', source_app: 'Kredivo', name: 'Kredivo repayment received',
+      match_regex: 'Pembayaranmu sejumlah Rp\\s?([0-9][0-9.,]*) sudah (?:kami )?terima',
+      field_map_json: { amount: 1 }, direction: 'in', type_hint: 'transfer_internal', account_id: 'kredivo',
+      status: 'success', // "sudah kami terima" — the money left the bank; "akan diproses" is only Kredivo's posting
+      priority: 10, active: true, sample_text: 'Pembayaranmu sejumlah Rp887.641 sudah kami terima dan akan diproses dalam waktu 3 jam ke depan ya.'
     },
     {
       // OVO: "Rp1.000 telah dipotong dari OVO Cash untuk biaya top up dari Bank BCA"
@@ -3047,6 +3063,13 @@ var Capture = (function () {
 
     var pair = DianaMatch.transferPair(tx, txs, E.pairMs);
     if (pair) { Svc.pairTransfer(tx, pair.tx, pair.fee, 'system'); return; }
+
+    // paying the credit card from the bank: the card sends no notice of its own, so record the card side now
+    var to = result.counterpart_hint && accounts.filter(function (a) { return a.id === result.counterpart_hint; })[0];
+    if (to && to.type === 'credit_card' && tx.type === 'transfer_internal' && tx.direction === 'out' && !tx.linked_id) {
+      Svc.makeTopup(tx, to.id, { rawId: raw.id, label: 'Card payment' });
+      return;
+    }
 
     var waiting = DianaMatch.waitingContextFor(tx, raws, E.contextMs);
     if (waiting) {
@@ -4698,7 +4721,7 @@ var Svc = (function () {
     var inTx = DianaTx.build({
       id: Repo.newId('tx'), now: DianaUtil.nowIso(), occurred_at: outTx.occurred_at,
       account_id: toAccountId, direction: 'in', type: 'transfer_internal', amount: outTx.amount,
-      merchant_raw: 'Top-up from ' + (from ? from.name : outTx.account_id),
+      merchant_raw: (opts.label ? opts.label + ' from ' : 'Top-up from ') + (from ? from.name : outTx.account_id),
       category_id: 'transfer_internal', category_source: 'default', confidence: 1, status: 'confirmed',
       source: opts.source || 'notification', raw_ids: opts.rawId || '', linked_id: outTx.id,
       note: opts.note || ''
@@ -4707,7 +4730,7 @@ var Svc = (function () {
     var to = accountById(toAccountId);
     var outPatch = internalPatch({ status: 'confirmed', linked_id: inTx.id });
     if (!outTx.merchant_raw || DianaCategorize.isGenericMerchant(outTx.merchant_norm)) {
-      outPatch.merchant_raw = 'Top-up to ' + (to ? to.name : toAccountId);
+      outPatch.merchant_raw = (opts.label ? opts.label + ' to ' : 'Top-up to ') + (to ? to.name : toAccountId);
       outPatch.merchant_norm = DianaUtil.normalizeMerchant(outPatch.merchant_raw);
     }
     var out = updateTx(outTx.id, outPatch, opts.actor, 'topup_pair');
