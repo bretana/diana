@@ -2,7 +2,7 @@ import { bar } from './budget.js';
 import { rp, rpShort, esc, relTime } from '../format.js';
 import { call, errorText } from '../api.js';
 import { cacheGet } from '../store.js';
-import { txRow, txDetail, catMap, skeletonBlock, skeletonList, toast, sheet, $ } from '../ui.js';
+import { txRow, txDetail, spendListPage, catMap, skeletonBlock, skeletonList, toast, sheet, $ } from '../ui.js';
 import { pending, flush } from '../outbox.js';
 
 const REFRESH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>';
@@ -174,23 +174,10 @@ function spentPage(b) {
   pg.el.querySelectorAll('[data-cat]').forEach((x) => x.addEventListener('click', () => categoryPage(b, x.dataset.cat, rows.find((r) => r.category_id === x.dataset.cat))));
 }
 
-async function categoryPage(b, catId, r) {
+function categoryPage(b, catId, r) {
   const c = catMap(b)[catId] || { icon: '•', name: catId };
-  const pg = sheet(`<h3>${esc(c.icon)} ${esc(c.name)}</h3>
-    <p class="small muted" style="margin-top:-6px">${esc(b.period.label)} · ${rp(r ? r.amount : 0)} spent</p>
-    <div id="catTx" style="margin-top:12px">${skeletonList(4)}</div>`);
-  const box = pg.el.querySelector('#catTx');
-  try {
-    const res = await call('tx.list', { period_id: b.period.id, category_id: catId, limit: 300 });
-    const counted = (res.items || []).filter((t) => t.status !== 'pending' && t.status !== 'void' &&
-      ((t.direction === 'out' && (t.type === 'expense' || t.type === 'fee')) || (t.direction === 'in' && (t.type === 'refund' || t.type === 'reimbursement'))));
-    box.innerHTML = counted.length ? `<div class="list">${counted.map((t) => txRow(t, b)).join('')}</div>`
-      : '<div class="empty" style="padding:18px 0">No transactions.</div>';
-    box.querySelectorAll('[data-tx]').forEach((x) => x.addEventListener('click', () => {
-      const t = counted.find((y) => y.id === x.dataset.tx);
-      if (t) txDetail(t, b);
-    }));
-  } catch (e) { box.innerHTML = `<div class="empty">${esc(errorText(e))}</div>`; }
+  spendListPage({ boot: b, title: `${esc(c.icon)} ${esc(c.name)}`, sub: `${esc(b.period.label)} · ${rp(r ? r.amount : 0)} spent`,
+    query: { period_id: b.period.id, category_id: catId } });
 }
 
 function safeSheet(b) {

@@ -1,6 +1,6 @@
 import { errorText } from '../api.js';
 import { esc, rp, rpShort, fullDate } from '../format.js';
-import { $, $$, toast, catMap, accMap, skeletonBlock, skeletonList } from '../ui.js';
+import { $, $$, toast, catMap, accMap, skeletonBlock, skeletonList, spendListPage } from '../ui.js';
 import { swr } from '../data.js';
 
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -45,6 +45,18 @@ export async function render(el, ctx, route) {
       ${fees(x)}
       ${large(x, cats)}
       <p class="help" style="text-align:center;margin-top:22px">Spending counts the same way as Budget: purchases, fees and instalment charges, minus refunds. Transfers between your own accounts are left out.</p>`;
+    // like Budget: a category or a merchant opens its transactions for the period shown
+    const label = esc(x.period.label || '');
+    $$('[data-icat]', el).forEach((b) => b.addEventListener('click', () => {
+      const r = x.categories.find((c) => c.id === b.dataset.icat);
+      spendListPage({ boot: ctx.boot, title: `${esc(r.icon)} ${esc(r.name)}`, sub: `${label} · ${rp(r.out)} spent`,
+        query: { period_id: x.period.id, category_id: r.id } });
+    }));
+    $$('[data-imer]', el).forEach((b) => b.addEventListener('click', () => {
+      const m = x.top_merchants[+b.dataset.imer];
+      spendListPage({ boot: ctx.boot, title: esc(m.name), sub: `${label} · ${rp(m.amount)} · ${m.count}×`,
+        query: { period_id: x.period.id, q: m.name } });
+    }));
     $$('.seg button', el).forEach((b) => b.addEventListener('click', () => {
       const p = b.dataset.p && b.dataset.p !== x.current_id ? b.dataset.p : '';
       location.hash = p ? `#/insights/${p}` : '#/insights';
@@ -119,17 +131,17 @@ function categories(x) {
   if (!rows.length) return '';
   const max = Math.max(1, ...rows.map((r) => Math.max(r.out, r.prev)));
   return `<h2 class="section">By category <span class="small muted" style="font-weight:500">vs last period</span></h2><div class="list">${rows.map((r) => `
-    <div class="row"><span class="ic">${esc(r.icon)}</span><span class="main">
+    <button class="row" data-icat="${esc(r.id)}"><span class="ic">${esc(r.icon)}</span><span class="main">
       <div class="t1" style="display:flex;justify-content:space-between;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis">${esc(r.name)}</span><span class="num">${rp(r.out)}</span></div>
       <div class="bar"><i style="width:${Math.round((r.out / max) * 100)}%"></i></div>
-      <div class="t2">Last period ${rpShort(r.prev)} ${change(r.change_pct)}</div></span></div>`).join('')}</div>`;
+      <div class="t2">Last period ${rpShort(r.prev)} ${change(r.change_pct)}</div></span><span class="muted">›</span></button>`).join('')}</div>`;
 }
 
 function merchants(x) {
   if (!x.top_merchants.length) return '';
   return `<h2 class="section">Top merchants</h2><div class="list">${x.top_merchants.map((m, i) => `
-    <div class="row"><span class="ic rank">${i + 1}</span><span class="main"><div class="t1">${esc(m.name)}</div>
-      <div class="t2">${m.count} time${m.count === 1 ? '' : 's'}</div></span><span class="amt num">${rp(m.amount)}</span></div>`).join('')}</div>`;
+    <button class="row" data-imer="${i}"><span class="ic rank">${i + 1}</span><span class="main"><div class="t1">${esc(m.name)}</div>
+      <div class="t2">${m.count} time${m.count === 1 ? '' : 's'}</div></span><span class="amt num">${rp(m.amount)}</span><span class="muted">›</span></button>`).join('')}</div>`;
 }
 
 function small(x) {

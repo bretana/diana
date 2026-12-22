@@ -96,7 +96,7 @@ export async function render(el, ctx, route) {
       <p>Card purchases add to card debt; paying the card bill is a transfer, not new spending.</p>
       <p>Kredivo pays water, electricity and internet, so paying Kredivo counts as <i>Bills & Utilities</i>.</p>`)}
     ${sec('📈', 'Insights', `
-      <p>Your pace, biggest categories, repeating payments (subscriptions) and fees. From Home: <a href="#/insights">Insights ›</a>.</p>`)}
+      <p>Your pace, biggest categories and merchants (tap one to see its transactions), repeating payments (subscriptions) and fees. Switch between this and last period at the top. From Home: <a href="#/insights">Insights ›</a>.</p>`)}
     ${sec('👆', 'Moving around', `
       <p>Tapping something opens its page from the right. <b>Swipe right</b> or tap <b>‹ Back</b> to return.</p>
       <p>The app updates itself; if something looks old, close it and open it again.</p>`)}

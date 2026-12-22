@@ -195,6 +195,38 @@ export function skeletonBlock(h = 120) { return `<span class="sk" style="height:
  * Transaction detail (PRD 14.4). Opens instantly with the row's data; notifications and history
  * arrive a moment later from tx.get. Save is enabled only when something changed.
  */
+/** Spending counted like the budget: purchases and fees out, refunds/reimbursements back; pending and void not. */
+export function countedSpend(t) {
+  return t.status !== 'pending' && t.status !== 'void' &&
+    ((t.direction === 'out' && (t.type === 'expense' || t.type === 'fee')) || (t.direction === 'in' && (t.type === 'refund' || t.type === 'reimbursement')));
+}
+
+/**
+ * A page with the spending behind a number (a category or a merchant in a period), each row opens the transaction.
+ * opts: { boot, title, sub, query (tx.list filters), note }
+ */
+export async function spendListPage({ boot, title, sub, query, note }) {
+  const pg = sheet(`<h3>${title}</h3>
+    ${sub ? `<p class="small muted" style="margin-top:-6px">${sub}</p>` : ''}
+    <div id="spendTx" style="margin-top:12px"><div class="empty" style="padding:18px 0">Loading…</div></div>
+    ${note ? `<p class="help">${note}</p>` : ''}`);
+  const box = pg.el.querySelector('#spendTx');
+  const { call, errorText } = await import('./api.js');
+  try {
+    const res = await call('tx.list', { limit: 300, ...query });
+    const rows = (res.items || []).filter(countedSpend);
+    const total = rows.reduce((n, t) => n + (t.direction === 'out' ? t.amount : -t.amount), 0);
+    box.innerHTML = rows.length
+      ? `<div class="small muted" style="margin:0 2px 8px">${rows.length} transaction${rows.length === 1 ? '' : 's'} · ${rp(total)}</div>
+         <div class="list">${rows.map((t) => txRow(t, boot)).join('')}</div>`
+      : '<div class="empty" style="padding:18px 0">No transactions.</div>';
+    box.querySelectorAll('[data-tx]').forEach((x) => x.addEventListener('click', () => {
+      const t = rows.find((y) => y.id === x.dataset.tx);
+      if (t) txDetail(t, boot);
+    }));
+  } catch (e) { box.innerHTML = `<div class="empty">${esc(errorText(e))}</div>`; }
+}
+
 export async function txDetail(t, boot) {
   const { call, errorText } = await import('./api.js');
   const s = sheet('<div id="txd"></div>');
