@@ -179,6 +179,9 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   a ✕ button, or the backdrop; the page behind is scroll-locked while a sheet is open. New app versions reload by
   themselves (controllerchange → reload at a safe moment; `reg.update()` each time the app comes back to the foreground).
   Budgets have optional `from_period` (row counts only from that period on; `Svc.budgetsFor`): Rent Rp1M from P2027-01.
+  Web App Version 23 (2026-12-22 17:20). Account `bca_tapres` = TAPRES 4589845975 in the BCA portfolio report = the owner's
+  BCA RDN for Ajaib (stock-trading cash), NOT a locked savings plan; renamed "BCA RDN (Ajaib)" and deactivated (owner moved
+  the rest to the main account on 22 Dec; the BCA balance check of 18,669,045 already includes it).
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's
