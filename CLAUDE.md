@@ -174,7 +174,8 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   before payday, goal amounts still to set aside + set-aside money kept in a counted account, and unused fixed budgets
   (`settings.fixed_categories`: cicilan, keluarga, tagihan, tabungan, pajak, renovasi). Home "Left to spend" = day-to-day
   (non-fixed) budgets only, per day capped by Safe to spend; "Set aside before payday" card → `#/plan`; card guard notices
-  (card interest/fees in 60 days; card spending > day-to-day left). New categories `renovasi` (Home Renovation), `pajak` (Taxes), `sewa` (Rent, Rp1M), `sedekah` (Charity, Rp500K).
+  (card interest/fees in 60 days; card spending > day-to-day left). New categories `renovasi` (Home Renovation), `pajak` (Taxes), `sewa` (Rent, Rp1M). Charity (sedekah) is part of Family & Social (keluarga Rp2M = parents 1.5M + charity 0.5M); the short-lived `sedekah` category was deactivated.
+  Sheets close by dragging down (handle, or content scrolled to top); the page behind is scroll-locked while a sheet is open.
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's

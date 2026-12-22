@@ -23,14 +23,87 @@ export function alertToast(msg) {
 window.addEventListener('diana:alert', (e) => alertToast(e.detail));
 
 /** Bottom sheet. Kembalikan {el, close}. */
+/* Page scroll is frozen while a sheet is open (iOS scrolls the page behind otherwise). */
+let lockedY = null;
+function syncScrollLock() {
+  const open = !!document.querySelector('.sheet-back');
+  const b = document.body;
+  if (open && lockedY === null) {
+    lockedY = window.scrollY;
+    Object.assign(b.style, { position: 'fixed', top: `-${lockedY}px`, left: '0', right: '0', overflow: 'hidden' });
+  } else if (!open && lockedY !== null) {
+    Object.assign(b.style, { position: '', top: '', left: '', right: '', overflow: '' });
+    window.scrollTo(0, lockedY);
+    lockedY = null;
+  }
+}
+
+/** Remove every sheet at once (route change). */
+export function closeAllSheets() {
+  document.querySelectorAll('.sheet-back').forEach((x) => x.remove());
+  syncScrollLock();
+}
+
+/**
+ * Bottom sheet. Closes by: tapping the dimmed background, a [data-close] element, Escape,
+ * or dragging it down (from the handle, or anywhere once its content is scrolled to the top).
+ */
 export function sheet(html, { onClose } = {}) {
   const back = document.createElement('div');
   back.className = 'sheet-back';
-  back.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">${html}</div>`;
-  const close = () => { back.remove(); onClose && onClose(); };
+  back.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="sheet-grab" aria-hidden="true"></div>${html}</div>`;
+  const el = back.querySelector('.sheet');
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener('keydown', onKey);
+    el.style.transition = 'transform .22s ease';
+    el.style.transform = 'translateY(100%)';
+    back.classList.add('closing');
+    setTimeout(() => { back.remove(); syncScrollLock(); onClose && onClose(); }, 200);
+  };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
   back.addEventListener('click', (e) => { if (e.target === back || e.target.closest('[data-close]')) close(); });
+  // the dimmed area never scrolls the page behind
+  back.addEventListener('touchmove', (e) => { if (e.target === back) e.preventDefault(); }, { passive: false });
+
+  // drag down to dismiss
+  let startY = 0, startT = 0, dy = 0, dragging = false, armed = false;
+  el.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    startY = e.touches[0].clientY; startT = Date.now(); dy = 0; dragging = false;
+    armed = e.target.closest('.sheet-grab') || el.scrollTop <= 0;
+  }, { passive: true });
+  el.addEventListener('touchmove', (e) => {
+    if (!armed) return;
+    const d = e.touches[0].clientY - startY;
+    if (!dragging) {
+      if (d > 6 && (el.scrollTop <= 0 || e.target.closest('.sheet-grab'))) { dragging = true; el.style.transition = 'none'; }
+      else if (d < -6) { armed = false; return; }
+      else return;
+    }
+    dy = Math.max(0, d);
+    e.preventDefault(); // the sheet moves, not its content
+    el.style.transform = `translateY(${dy}px)`;
+    back.style.background = `rgba(0,0,0,${0.32 * Math.max(0, 1 - dy / el.offsetHeight)})`;
+  }, { passive: false });
+  const end = () => {
+    if (!dragging) return;
+    dragging = false; armed = false;
+    const fast = dy / Math.max(1, Date.now() - startT) > 0.5;
+    if (dy > Math.min(140, el.offsetHeight * 0.3) || (fast && dy > 30)) { close(); return; }
+    el.style.transition = 'transform .2s ease';
+    el.style.transform = '';
+    back.style.background = '';
+  };
+  el.addEventListener('touchend', end);
+  el.addEventListener('touchcancel', end);
+
   document.body.appendChild(back);
-  return { el: back.querySelector('.sheet'), close };
+  syncScrollLock();
+  return { el, close };
 }
 
 export function catMap(boot) {

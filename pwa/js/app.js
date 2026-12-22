@@ -1,7 +1,7 @@
 import { isConfigured } from './store.js';
 import { bootstrap, errorText } from './api.js';
 import { hasPin, verifyPin, pinLength, markHidden, shouldRelock, clearHidden, lockoutRemaining } from './pin.js';
-import { $, $$, toast } from './ui.js';
+import { $, $$, toast, closeAllSheets } from './ui.js';
 import { prefetch, revalidate } from './data.js';
 import { cacheGet } from './store.js';
 import * as home from './views/home.js';
@@ -85,7 +85,7 @@ async function render() {
   tabbar.hidden = name === 'setup' || name === 'add';
   $$('a', tabbar).forEach((a) => a.classList.toggle('active', a.dataset.tab === TABS[name]));
   const seq = ++renderSeq;
-  $$('.sheet-back').forEach((x) => x.remove()); // a sheet belongs to the screen that opened it
+  closeAllSheets(); // a sheet belongs to the screen that opened it
   appEl.innerHTML = '';
   window.scrollTo(0, 0);
   try {
