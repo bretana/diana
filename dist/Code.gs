@@ -4413,7 +4413,15 @@ var Statement = (function () {
     // "not on the statement" only when the statement is complete and every row was read
     var complete = !!parsed.complete && !unread && (parsed.verified || parsed.format === 'bca_mutasi') &&
       parsed.problems.every(function (p) { return p === 'row_unreadable'; });
-    var m = DianaStatement.match(parsed.rows, mine, { complete: complete, period: parsed.period });
+    // a transfer paired with its "Transfer fee" is ONE debit on the statement (e.g. GoPay top-up 10,000 + fee 1,000 = 11,000)
+    var feeOf = {};
+    mine.forEach(function (t) { if (t.type === 'fee' && t.linked_id && t.merchant_raw === 'Transfer fee') feeOf[t.linked_id] = t; });
+    var forMatch = mine.filter(function (t) { return !(t.type === 'fee' && feeOf[t.linked_id] === t); }).map(function (t) {
+      var f = feeOf[t.id];
+      if (!f || t.direction !== 'out') return t;
+      var c = {}; Object.keys(t).forEach(function (k) { c[k] = t[k]; }); c.amount = t.amount + f.amount; return c;
+    });
+    var m = DianaStatement.match(parsed.rows, forMatch, { complete: complete, period: parsed.period });
     var byId = {};
     mine.forEach(function (t) { byId[t.id] = t; });
 
@@ -4795,8 +4803,13 @@ var Svc = (function () {
 
   /** 8.6 pair: both transfer_internal and linked; the difference (if any) becomes a Bank Fees tx. */
   function pairTransfer(tx, other, fee, actor) {
-    var a = updateTx(tx.id, internalPatch({ status: tx.status === 'pending' ? 'pending' : 'confirmed', linked_id: other.id }), actor, 'transfer_pair');
-    var b = updateTx(other.id, internalPatch({ status: other.status === 'pending' ? 'pending' : 'confirmed', linked_id: tx.id }), actor, 'transfer_pair');
+    // the bank debited transfer + fee in one amount: the transfer becomes what arrived, the rest is the fee
+    // (so the account still goes down by exactly what the bank took, and only the fee counts as spending)
+    var pa = internalPatch({ status: tx.status === 'pending' ? 'pending' : 'confirmed', linked_id: other.id });
+    var pb = internalPatch({ status: other.status === 'pending' ? 'pending' : 'confirmed', linked_id: tx.id });
+    if (fee > 0) { if (tx.direction === 'out') pa.amount = tx.amount - fee; else pb.amount = other.amount - fee; }
+    var a = updateTx(tx.id, pa, actor, 'transfer_pair');
+    var b = updateTx(other.id, pb, actor, 'transfer_pair');
     if (fee > 0) {
       var out = tx.direction === 'out' ? a : b;
       insertTx(DianaTx.build({

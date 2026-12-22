@@ -153,6 +153,11 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   Now each PDF's pages carry `doc` and `DianaStatement.parse` reads every file on its own when each is a statement of the same
   kind (screenshots of one mutasi are still read together). The 2025-dated rows were moved to 2026 (date + stmt_ref).
   Budget: tapping a category opens its counted transactions for the period (+ instalment charges note) and "Set a budget".
+- **Data cleanup + transfer-fee fix (2026-12-22, Web App Version 19)**: 4 Telegram test "ngopi" voided; 29 card rows categorised
+  (merchant rules learned; ALFAMRT keyword); account `bca_tapres` (BCA Tapres, opening Rp886,804 on 30 Nov, from the BCA
+  portfolio report); Nov BCA e-statement (105 rows) and myBCA mutasi 16–22 Dec (23 new, 5 matched) imported into the Sheet.
+  Bug fixed: a transfer paired with a fee (BCA 11,000 → GoPay 10,000) kept the out at 11,000 AND added a 1,000 fee (bank −12,000).
+  Now `pairTransfer` lowers the out to what arrived; statement matching adds a linked "Transfer fee" back to its transfer.
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's

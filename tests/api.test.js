@@ -292,6 +292,7 @@ test('8.6: in = out - fee -> pair + Bank Fees transaction', () => {
   const items = txs(gas);
   const fee = items.find(t => t.type === 'fee');
   assert.equal(fee.amount, 2500);
+  assert.equal(items.find(t => t.type === 'transfer_internal' && t.direction === 'out').amount, 97500);
   assert.equal(fee.category_id, 'biaya_bank');
   assert.equal(items.filter(t => t.type === 'transfer_internal').length, 2);
 });
@@ -495,6 +496,7 @@ test('real BCA -> GoPay top-up (22 Dec): BCA Rp11,000 out + GoPay Rp10,000 in ->
   const fee = items.find(t => t.type === 'fee');
   assert.equal(fee.amount, 1000);
   assert.equal(fee.account_id, 'bca');
+  assert.equal(bca.amount, 10000, 'transfer = what arrived; with the fee BCA goes down by exactly 11,000');
   assert.equal(gas.call('bootstrap', { fresh: true }).data.summary.out, 1000);
 });
 

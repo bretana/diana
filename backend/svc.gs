@@ -198,8 +198,13 @@ var Svc = (function () {
 
   /** 8.6 pair: both transfer_internal and linked; the difference (if any) becomes a Bank Fees tx. */
   function pairTransfer(tx, other, fee, actor) {
-    var a = updateTx(tx.id, internalPatch({ status: tx.status === 'pending' ? 'pending' : 'confirmed', linked_id: other.id }), actor, 'transfer_pair');
-    var b = updateTx(other.id, internalPatch({ status: other.status === 'pending' ? 'pending' : 'confirmed', linked_id: tx.id }), actor, 'transfer_pair');
+    // the bank debited transfer + fee in one amount: the transfer becomes what arrived, the rest is the fee
+    // (so the account still goes down by exactly what the bank took, and only the fee counts as spending)
+    var pa = internalPatch({ status: tx.status === 'pending' ? 'pending' : 'confirmed', linked_id: other.id });
+    var pb = internalPatch({ status: other.status === 'pending' ? 'pending' : 'confirmed', linked_id: tx.id });
+    if (fee > 0) { if (tx.direction === 'out') pa.amount = tx.amount - fee; else pb.amount = other.amount - fee; }
+    var a = updateTx(tx.id, pa, actor, 'transfer_pair');
+    var b = updateTx(other.id, pb, actor, 'transfer_pair');
     if (fee > 0) {
       var out = tx.direction === 'out' ? a : b;
       insertTx(DianaTx.build({
