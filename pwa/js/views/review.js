@@ -7,7 +7,7 @@ let lastSweep = 0;
 
 /**
  * Review inbox (PRD 14.5): one card at a time, one tap per transaction.
- * Card kinds come from the server: category, duplicate, pending_timeout, pay_with, transfer_person.
+ * Card kinds come from the server: category, duplicate, not_on_statement, pending_timeout, pay_with, transfer_person.
  */
 export async function render(el, ctx, route) {
   if (!ctx.boot) { try { await ctx.refresh(false); } catch { /* error shown below */ } }
@@ -46,6 +46,9 @@ export async function render(el, ctx, route) {
     if (it.kind === 'duplicate') {
       actions = `<p class="q">Same amount as ${esc(it.linked ? (it.linked.merchant_raw || '') + ' · ' + fullDate(it.linked.occurred_at) : 'another transaction')}. Is this a duplicate?</p>
         <div class="btn-row"><button class="btn secondary" data-a="keep">2 transactions</button><button class="btn" data-a="merge">Duplicate</button></div>`;
+    } else if (it.kind === 'not_on_statement') {
+      actions = `<p class="q">This isn't on your bank statement for those dates. Keep it or remove it?</p>
+        <div class="btn-row"><button class="btn secondary" data-a="void">Remove</button><button class="btn" data-a="confirm">Keep it</button></div>`;
     } else if (it.kind === 'pending_timeout') {
       actions = `<p class="q">This was still "processing". Did it go through?</p>
         <div class="btn-row"><button class="btn secondary" data-a="void">Didn't go through</button><button class="btn" data-a="confirm">Went through</button></div>`;

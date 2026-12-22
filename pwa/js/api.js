@@ -26,12 +26,14 @@ const MESSAGES = {
   not_merged: 'This transaction was not merged.',
   invalid_installment: 'This purchase can\'t be split into instalments.',
   invalid_resolution: 'That choice doesn\'t fit this difference.',
-  invalid_type: 'Invalid type.'
+  invalid_type: 'Invalid type.',
+  statement_unknown: 'Diana can\'t read this document yet.',
+  statement_empty: 'Nothing readable in this file.'
 };
 export const errorText = (e) => MESSAGES[e?.code] || e?.code || String(e);
 
 const isRead = (a) => a === 'ping' || a === 'bootstrap' || a === 'health' || /\.(list|get|test)$/.test(a);
-const SLOW_READS = { 'export.csv': 25000, 'insights.get': 15000 }; // these read every transaction
+const SLOW_READS = { 'export.csv': 25000, 'insights.get': 15000, 'statement.preview': 30000 }; // these read every transaction
 
 /** POST text/plain (tanpa CORS preflight), body JSON {key, action, data}. */
 export async function call(action, data = {}, opts = {}) {

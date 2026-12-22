@@ -122,6 +122,20 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   by `client_ref` (new Transactions column, appended automatically). SW v13. Not built: Web Push (needs ES256/ECDH
   encryption that Apps Script can't do for free; Shortcut notifications already cover it) and the 18-month archive
   (not needed until mid-2028).
+- **Statement import built (2026-12-22, owner: "upload e-statement / mutasi, match date + amount, overwrite")**: More → Import
+  bank statement (`#/import`). The phone reads the file (`pwa/js/stmt.js`: pdf.js text layer; pages without text and images go
+  through Tesseract OCR, both self-hosted in `pwa/vendor/`, loaded only on this screen) and sends text lines (cells) to
+  `statement.preview` / `statement.apply` (`statement.gs`, logic in `core/statement.js`). Formats ONLY from the owner's real files:
+  BCA e-statement "REKENING TAHAPAN" (balances + totals verified to the rupiah, foreign-currency pages skipped), BCA credit card
+  statement (per-card subtotals + total verified; card-to-card transfers skipped; CICILAN rows → `cicilan`; REVERSAL CICILAN =
+  refund in the purchase's category), myBCA "Mutasi Rekening" export (a PDF of images → OCR; PEND rows; no balances; an
+  unreadable amount is typed by the owner). Matching: same account + direction + exact amount, ±3 days (original date from
+  TGL / TANGGAL / ddmm prefix), then "near" (same day, ≤2%/Rp5k, fixes the amount). Match → `stmt_ref` (new Transactions
+  column), pending → confirmed, generic merchant (Payment/Shopping/Belanja…) → statement merchant (+ category if not the
+  owner's). New rows `source: statement` (rows dated before the account's opening date are confirmed, not sent to Review).
+  Recorded but not on a COMPLETE statement → Review card "not_on_statement" (Keep it → `stmt_ref: kept` / Remove). Re-importing
+  is idempotent (row keys). Screenshots of myBCA's in-app history are NOT a known layout yet (need a real sample).
+  Not yet deployed to the iPhone at the time of writing → see git log.
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's

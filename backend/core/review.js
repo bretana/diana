@@ -2,6 +2,7 @@
  * Diana — Review inbox (PRD 14.5). PURE.
  * Which card a transaction gets:
  *   duplicate        possible_duplicate              -> "2 transactions" / "Duplicate"
+ *   not_on_statement recorded, but missing from an imported bank statement -> "Keep it" / "Remove"
  *   pending_timeout  needs_review, only pending notices -> "Went through" / "Didn't go through"
  *   pay_with         account unknown (context app)    -> "Paid with what?"
  *   transfer_person  Transfers to People               -> "Expense" / "Loan" / "Split bill"
@@ -13,6 +14,7 @@ var DianaReview = (function () {
   /** rawsById: { raw_id: raw } with parse_result_json objects */
   function kind(t, rawsById) {
     if (t.status === 'possible_duplicate') return 'duplicate';
+    if (t.stmt_ref === 'missing') return 'not_on_statement';
     if (!t.account_id || t.account_id === 'unknown') return 'pay_with';
     var raws = String(t.raw_ids || '').split(',').map(function (id) { return rawsById[id.trim()]; }).filter(Boolean);
     if (raws.length && raws.every(function (r) { return r.parse_result_json && r.parse_result_json.status === 'pending'; })) return 'pending_timeout';

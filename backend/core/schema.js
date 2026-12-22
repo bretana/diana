@@ -21,7 +21,7 @@ var DianaSchema = (function () {
       ['merchant_norm', 'str'], ['category_id', 'str'], ['category_source', 'str'], ['confidence', 'float'],
       ['status', 'str'], ['source', 'str'], ['raw_ids', 'str'], ['linked_id', 'str'], ['split_parent_id', 'str'],
       ['installment_plan_id', 'str'], ['is_large_oneoff', 'bool'], ['exclude_from_avg', 'bool'], ['note', 'str'],
-      ['client_ref', 'str']
+      ['client_ref', 'str'], ['stmt_ref', 'str']
     ],
     Categories: [
       ['id', 'str'], ['name', 'str'], ['kind', 'str'], ['icon', 'str'], ['order', 'int'], ['active', 'bool']

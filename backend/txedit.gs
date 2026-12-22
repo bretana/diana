@@ -93,6 +93,7 @@ var TxEdit = (function () {
       patch.status = 'confirmed';
       if (t.status === 'possible_duplicate') patch.linked_id = '';
     }
+    if (patch.status === 'confirmed' && t.stmt_ref === 'missing') patch.stmt_ref = 'kept'; // "Keep it" after a statement import
     if (t.installment_plan_id) {
       // an instalment purchase stays an instalment; its monthly charges follow a category change
       if (patch.type !== undefined && patch.type !== t.type) delete patch.type;

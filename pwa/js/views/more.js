@@ -17,6 +17,7 @@ export async function render(el, ctx) {
       <a class="row" href="#/parser"><span class="ic">🧪</span><span class="main"><div class="t1">Parser Lab</div><div class="t2">Parser templates per app</div></span><span class="muted">›</span></a>
       <a class="row" href="#/rules"><span class="ic">🏷️</span><span class="main"><div class="t1">Rules</div><div class="t2">Remembered merchants & keywords</div></span><span class="muted">›</span></a>
       <a class="row" href="#/health"><span class="ic">🩺</span><span class="main"><div class="t1">Health</div><div class="t2">Automation status per app</div></span><span class="muted">›</span></a>
+      <a class="row" href="#/import"><span class="ic">🧾</span><span class="main"><div class="t1">Import bank statement</div><div class="t2">Check & fill gaps from a BCA PDF or screenshot</div></span><span class="muted">›</span></a>
       <button class="row" id="export"><span class="ic">📤</span><span class="main"><div class="t1">Export CSV</div><div class="t2">Transactions for Excel, Numbers or a backup</div></span><span class="muted">›</span></button>
       <button class="row" id="ios"><span class="ic">📲</span><span class="main"><div class="t1">iPhone checklist</div><div class="t2">Notification settings & Shortcuts</div></span><span class="muted">›</span></button>
       <button class="row" id="settings"><span class="ic">⚙️</span><span class="main"><div class="t1">Settings</div><div class="t2">Setting values from the server</div></span><span class="muted">›</span></button>
@@ -27,7 +28,7 @@ export async function render(el, ctx) {
       <button class="row" id="conn"><span class="ic">🔑</span><span class="main"><div class="t1">Web App URL & API key</div><div class="t2">${esc(maskUrl(getConfig().url))}</div></span><span class="muted">›</span></button>
       <button class="row" id="logout"><span class="ic">🚪</span><span class="main"><div class="t1" style="color:var(--danger)">Sign out (erase local data)</div><div class="t2">Your data in Google is not deleted</div></span></button>
     </div>
-    <p class="help" style="text-align:center;margin-top:20px">Diana ${esc(b?.version || '')} · Phase 4</p>`;
+    <p class="help" style="text-align:center;margin-top:20px">Diana ${esc(b?.version || '')} · Phase 4 · statements</p>`;
 
   $('#export', el).addEventListener('click', () => exportSheet(b));
 

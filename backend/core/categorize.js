@@ -37,7 +37,9 @@ var DianaCategorize = (function () {
 
   // Merchant texts that say nothing about the shop (BCA "Financial Diary" categories etc.): never remembered.
   var GENERIC_MERCHANTS = ['PAYMENT', 'PEMBAYARAN', 'ACCOUNT TRANSFER', 'TRANSFER REKENING', 'TRANSFER', 'QRIS',
-    'GOPAY', 'OVO', 'DANA', 'SHOPEEPAY', 'TOP UP', 'TOPUP'];
+    'GOPAY', 'OVO', 'DANA', 'SHOPEEPAY', 'TOP UP', 'TOPUP',
+    // BCA "Financial Diary" categories (myBCA "at Shopping", mBCA "di kategori Belanja"), not merchants
+    'SHOPPING', 'BELANJA'];
   function isGenericMerchant(norm) {
     norm = String(norm || '').trim();
     return !norm || norm.length < 3 || GENERIC_MERCHANTS.indexOf(norm) >= 0;

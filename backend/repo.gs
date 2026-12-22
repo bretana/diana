@@ -210,6 +210,58 @@ var Repo = (function () {
     return obj;
   }
 
+  /** Append many rows in one write (statement import: ~100 rows would take 30 s one by one). */
+  function insertMany(table, objs) {
+    if (!objs || !objs.length) return objs || [];
+    var sh = sheet(table);
+    var h = header(table);
+    var rows = objs.map(function (o) { return objToRow(table, h, o); });
+    sh.getRange(sh.getLastRow() + 1, 1, rows.length, h.length).setValues(rows);
+    tcDrop(table);
+    return objs;
+  }
+
+  /**
+   * Patch many rows: re-reads the table from the sheet once (exact rows, no stale cache), then writes
+   * each run of consecutive changed rows in one call. items: [{ key, patch }]. Returns the new objects.
+   */
+  function updateMany(table, items, keyField) {
+    if (!items || !items.length) return [];
+    keyField = keyField || 'id';
+    var saved = useTableCache_;
+    useTableCache_ = false;
+    tcDrop(table);
+    delete headers_[table];
+    var rows;
+    try { rows = all(table); } finally { useTableCache_ = saved; }
+    var byKey = {};
+    rows.forEach(function (r) { byKey[r[keyField]] = r; });
+    var changed = {};
+    var out = items.map(function (it) {
+      var cur = byKey[it.key];
+      if (!cur) throw userError('not_found');
+      var next = {};
+      for (var k in cur) next[k] = cur[k];
+      for (var p in it.patch) next[p] = it.patch[p];
+      byKey[it.key] = next;
+      changed[next._row] = next;
+      return next;
+    });
+    var h = header(table);
+    var nums = Object.keys(changed).map(Number).sort(function (a, b) { return a - b; });
+    var sh = sheet(table);
+    for (var i = 0; i < nums.length;) {
+      var j = i;
+      while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+      var block = [];
+      for (var x = i; x <= j; x++) block.push(objToRow(table, h, changed[nums[x]]));
+      sh.getRange(nums[i], 1, block.length, h.length).setValues(block);
+      i = j + 1;
+    }
+    tcDrop(table);
+    return out;
+  }
+
   function findBy(table, field, value) {
     var rows = all(table);
     for (var i = 0; i < rows.length; i++) if (rows[i][field] === value) return rows[i];
@@ -358,7 +410,7 @@ var Repo = (function () {
   function resetRequestCache() { cache_ = {}; headers_ = {}; tcData_ = {}; tcLoaded_ = false; tcVer_ = null; useTableCache_ = false; }
 
   return {
-    all: all, tail: tail, insert: insert, update: update, updateRow: updateRow, remove: remove, removeRow: removeRow, findBy: findBy, newId: newId,
+    all: all, tail: tail, insert: insert, insertMany: insertMany, updateMany: updateMany, update: update, updateRow: updateRow, remove: remove, removeRow: removeRow, findBy: findBy, newId: newId,
     settings: settings, setSetting: setSetting, audit: audit, logError: logError, sha256Hex: sha256Hex,
     readCacheGet: readCacheGet, readCachePut: readCachePut, readCacheBust: readCacheBust,
     resetRequestCache: resetRequestCache, setTableCache: setTableCache, userError: userError, strip: strip,

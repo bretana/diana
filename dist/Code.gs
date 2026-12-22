@@ -158,7 +158,9 @@ var DianaCategorize = (function () {
 
   // Merchant texts that say nothing about the shop (BCA "Financial Diary" categories etc.): never remembered.
   var GENERIC_MERCHANTS = ['PAYMENT', 'PEMBAYARAN', 'ACCOUNT TRANSFER', 'TRANSFER REKENING', 'TRANSFER', 'QRIS',
-    'GOPAY', 'OVO', 'DANA', 'SHOPEEPAY', 'TOP UP', 'TOPUP'];
+    'GOPAY', 'OVO', 'DANA', 'SHOPEEPAY', 'TOP UP', 'TOPUP',
+    // BCA "Financial Diary" categories (myBCA "at Shopping", mBCA "di kategori Belanja"), not merchants
+    'SHOPPING', 'BELANJA'];
   function isGenericMerchant(norm) {
     norm = String(norm || '').trim();
     return !norm || norm.length < 3 || GENERIC_MERCHANTS.indexOf(norm) >= 0;
@@ -1321,6 +1323,7 @@ var DianaRecon = (function () {
  * Diana — Review inbox (PRD 14.5). PURE.
  * Which card a transaction gets:
  *   duplicate        possible_duplicate              -> "2 transactions" / "Duplicate"
+ *   not_on_statement recorded, but missing from an imported bank statement -> "Keep it" / "Remove"
  *   pending_timeout  needs_review, only pending notices -> "Went through" / "Didn't go through"
  *   pay_with         account unknown (context app)    -> "Paid with what?"
  *   transfer_person  Transfers to People               -> "Expense" / "Loan" / "Split bill"
@@ -1332,6 +1335,7 @@ var DianaReview = (function () {
   /** rawsById: { raw_id: raw } with parse_result_json objects */
   function kind(t, rawsById) {
     if (t.status === 'possible_duplicate') return 'duplicate';
+    if (t.stmt_ref === 'missing') return 'not_on_statement';
     if (!t.account_id || t.account_id === 'unknown') return 'pay_with';
     var raws = String(t.raw_ids || '').split(',').map(function (id) { return rawsById[id.trim()]; }).filter(Boolean);
     if (raws.length && raws.every(function (r) { return r.parse_result_json && r.parse_result_json.status === 'pending'; })) return 'pending_timeout';
@@ -1373,7 +1377,7 @@ var DianaSchema = (function () {
       ['merchant_norm', 'str'], ['category_id', 'str'], ['category_source', 'str'], ['confidence', 'float'],
       ['status', 'str'], ['source', 'str'], ['raw_ids', 'str'], ['linked_id', 'str'], ['split_parent_id', 'str'],
       ['installment_plan_id', 'str'], ['is_large_oneoff', 'bool'], ['exclude_from_avg', 'bool'], ['note', 'str'],
-      ['client_ref', 'str']
+      ['client_ref', 'str'], ['stmt_ref', 'str']
     ],
     Categories: [
       ['id', 'str'], ['name', 'str'], ['kind', 'str'], ['icon', 'str'], ['order', 'int'], ['active', 'bool']
@@ -1539,6 +1543,537 @@ var DianaSchema = (function () {
     legacyNames: legacyNames,
     columnNames: columnNames,
     columnType: columnType
+  };
+})();
+
+// ===== core/statement.js =====
+/**
+ * Diana — bank statement import: read, check, match against recorded transactions. PURE.
+ *
+ * The PWA turns a PDF (text layer) or an image (OCR) into pages of lines, each line an array of cells
+ * (text pieces ordered left → right). This module only sees those cells.
+ *
+ * Formats are built ONLY from real documents the owner uploaded (PRD rule 1), 2026-12-22:
+ *   bca_savings  BCA e-statement "REKENING TAHAPAN" (monthly PDF, text layer): balances + totals → exact check
+ *   bca_card     BCA credit card statement "REKENING KARTU KREDIT" (PDF, text layer): per-card subtotals → exact check
+ *   bca_mutasi   myBCA "MUTASI REKENING" export (PDF made of images → OCR in the app): no balances
+ * Amounts in the savings/mutasi formats look like 1,234,567.89; on the card statement 1.234.567.
+ */
+var DianaStatement = (function () {
+  var U = function () { return DianaUtil; };
+
+  var MONTHS = {
+    JAN: 1, JANUARI: 1, JANUARY: 1, FEB: 2, FEBRUARI: 2, FEBRUARY: 2, MAR: 3, MARET: 3, MARCH: 3, APR: 4, APRIL: 4,
+    MEI: 5, MAY: 5, JUN: 6, JUNI: 6, JUNE: 6, JUL: 7, JULI: 7, JULY: 7, AGU: 8, AGS: 8, AUG: 8, AGUSTUS: 8, AUGUST: 8,
+    SEP: 9, SEPT: 9, SEPTEMBER: 9, OKT: 10, OCT: 10, OKTOBER: 10, OCTOBER: 10, NOV: 11, NOVEMBER: 11,
+    DES: 12, DEC: 12, DESEMBER: 12, DECEMBER: 12
+  };
+
+  var US_AMOUNT = /^\d{1,3}(?:,\d{3})*\.\d{2}$/;   // 1,234,567.89
+  var ID_AMOUNT = /^\d{1,3}(?:\.\d{3})*(?:,\d{2})?$/; // 1.234.567 or 1.234,56
+
+  // ---------------------------------------------------------------- small helpers
+
+  function centsUS(s) {
+    s = String(s || '').trim();
+    if (!US_AMOUNT.test(s)) return null;
+    var p = s.replace(/,/g, '').split('.');
+    return parseInt(p[0], 10) * 100 + parseInt(p[1], 10);
+  }
+  function centsID(s) {
+    s = String(s || '').trim();
+    if (!ID_AMOUNT.test(s)) return null;
+    var p = s.split(',');
+    return parseInt(p[0].replace(/\./g, ''), 10) * 100 + (p[1] ? parseInt(p[1], 10) : 0);
+  }
+  /** Integer rupiah (PRD rule 3); half a rupiah rounds up. */
+  function rupiah(cents) { return Math.round(cents / 100); }
+
+  function ymd(y, m, d) { return y + '-' + U().pad(m, 2) + '-' + U().pad(d, 2); }
+  function validDate(y, m, d) {
+    if (!(m >= 1 && m <= 12 && d >= 1 && d <= 31)) return false;
+    var t = new Date(Date.UTC(y, m - 1, d));
+    return t.getUTCMonth() === m - 1;
+  }
+  function dayNo(s) { var p = s.split('-'); return Math.round(Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000); }
+  function addDays(s, k) { var t = new Date((dayNo(s) + k) * 86400000); return ymd(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate()); }
+  function lastDay(y, m) { return new Date(Date.UTC(y, m, 0)).getUTCDate(); }
+
+  /** pages → [{ page, cells, text }]; cleans OCR noise like "~~" and empty cells. */
+  function lines(pages) {
+    var out = [];
+    (pages || []).forEach(function (pg, pi) {
+      (pg && pg.lines || []).forEach(function (cells) {
+        var c = (cells || []).map(function (x) { return String(x || '').replace(/[~«»|]+/g, ' ').replace(/\s+/g, ' ').trim(); })
+          .filter(function (x) { return x && !/^[-_.,:;'"`]+$/.test(x) || x === '-'; });
+        if (c.length) out.push({ page: pi, cells: c, text: c.join(' ') });
+      });
+    });
+    return out;
+  }
+
+  function allText(ls) { return ls.map(function (l) { return l.text; }).join('\n').toUpperCase(); }
+
+  function detect(pages) {
+    var t = allText(lines(pages));
+    if (/REKENING KARTU KREDIT/.test(t) && /TAGIHAN BARU/.test(t)) return 'bca_card';
+    if (/NO\. ?REKENING/.test(t) && /PERIODE\W+\d{1,2}\/\d{1,2}\/\d{4}\s*-\s*\d{1,2}\/\d{1,2}\/\d{4}/.test(t)) return 'bca_mutasi';
+    if (/NO\. ?REKENING/.test(t) && /SALDO AWAL/.test(t) && /PERIODE\W+[A-Z]+ \d{4}/.test(t)) return 'bca_savings';
+    return null;
+  }
+
+  // ---------------------------------------------------------------- descriptions → Diana fields
+
+  var TYPE_WORDS = /\b(?:TRSF E-BANKING (?:DB|CR)|KARTU DEBIT(?: \d{2}\/\d{2})?|TRANSAKSI DEBIT|FLAZZ BCA|BI-FAST (?:DB|CR)|KR OTOMATIS|DB OTOMATIS|DB DEBIT DOMESTIK|TARIKAN ATM(?: \d{2}\/\d{2})?|BIAYA ADM|KARTU KREDIT\/PL|TANGGAL ?:\s?\d{2}\/\d{2})\b/gi;
+  var WALLETS = { OVO: 'ovo', GOPAY: 'gopay', 'GOPAY TOPUP': 'gopay', DANA: 'dana', SHOPEEPAY: 'shopeepay', KREDIVO: 'kredivo' };
+
+  function titleName(s) { return String(s || '').replace(/\s+/g, ' ').replace(/^[\s,.\-]+|[\s,.\-&]+$/g, '').trim(); }
+
+  /** Trailing run of UPPERCASE words = the other party's name; what is before it = the sender's note. */
+  function splitNoteName(rest) {
+    var words = String(rest || '').trim().split(/\s+/).filter(Boolean);
+    var k = words.length;
+    while (k > 0 && /^[A-Z][A-Z.'&,-]*$/.test(words[k - 1])) k--;
+    return { note: words.slice(0, k).join(' '), name: words.slice(k).join(' ') };
+  }
+
+  /**
+   * One BCA savings/mutasi row → { kind, type, direction, merchant, category_id?, to_account?, note }.
+   * kind: expense | fee | person | own | wallet | card_payment | cash | income
+   */
+  function classifyBank(desc, direction, ownerRe) {
+    // tests on the UPPERCASE text; names and notes keep their case (a typed note is often lowercase)
+    var o = String(desc || '').replace(/\b0V0\b/gi, 'OVO').replace(/TANGGAL ?:\s?\d{2}\/\d{2}/gi, ' ').replace(/\s+/g, ' ').trim();
+    var d = o.toUpperCase();
+    var rest = o.replace(TYPE_WORDS, ' ').replace(/\s+/g, ' ').trim();
+    var r = function (kind, type, merchant, extra) {
+      var o = { kind: kind, type: type, direction: direction, merchant: titleName(merchant).slice(0, 80), note: '' };
+      for (var k in extra || {}) o[k] = extra[k];
+      return o;
+    };
+    var m;
+    if (/BIAYA ADM/.test(d)) return r('fee', 'fee', 'BCA admin fee', { category_id: 'biaya_bank' });
+    if (/BIAYA TXN/.test(d)) return r('fee', 'fee', 'Transfer fee', { category_id: 'biaya_bank' });
+    if (/KARTU KREDIT\/PL|BCA CARD/.test(d)) return r('card_payment', 'transfer_internal', 'BCA credit card payment', { to_account: 'bca_cc' });
+    if (/TARIKAN ATM/.test(d)) return r('cash', 'transfer_internal', 'Cash withdrawal (ATM)', { to_account: 'cash' });
+    if (/FLAZZ/.test(d)) return r('expense', 'expense', 'Flazz top-up');
+    if ((m = /FTFVA\/[^/]*\/\s*([A-Z][A-Z0-9 .&]*?)\s*(?:-|\d{6,}|$)/.exec(d))) {
+      var biller = m[1].trim();
+      var wallet = WALLETS[biller] || WALLETS[biller.split(' ')[0]];
+      if (wallet === 'kredivo') return r('own', 'transfer_internal', 'Kredivo payment', { to_account: 'kredivo' });
+      if (wallet) return r('wallet', 'transfer_internal', 'Top-up to ' + (wallet === 'gopay' ? 'GoPay' : biller), { to_account: wallet });
+      return r('expense', 'expense', biller);
+    }
+    if (/ADSCY\//.test(d)) {
+      var auto = splitNoteName(rest.replace(/\S*ADSCY\/\S*/i, '').replace(/\b\d+\b/g, ' '));
+      return r('expense', 'expense', auto.name || 'Autodebit');
+    }
+    if ((m = /\d{5}\.\d{2}(.+)$/.exec(rest)) && /QR|TGL/.test(d)) return r('expense', 'expense', m[1].replace(/^[\s,]+|[\s,]+$/g, ''));
+    if (/KARTU DEBIT/.test(d)) {
+      var merch = rest.replace(/\d{16}.*$/, '').trim();
+      return r('expense', 'expense', merch || 'Debit card');
+    }
+    if ((m = /DEBIT DOM \d{3} (.+)$/i.exec(rest))) return r('expense', 'expense', m[1]);
+    if (/FTSCY\/|BIF TRANSFER|BI-FAST|TRSF E-BANKING/.test(d)) {
+      var tail = rest.replace(/\S*FTSCY\/\S*/i, ' ').replace(/BIF TRANSFER (?:KE|DARI)/i, ' ')
+        .replace(/-ST\d+-\s*\S+/i, ' ').replace(/\bM-BCA\b|\bMYBCA\b/gi, ' ').replace(/^\s*\d{3}\b/, ' ')
+        .replace(/\b\d+\.\d{2}/, ' ').replace(/\s+/g, ' ').trim();
+      var nn = splitNoteName(tail);
+      var name = nn.name || tail;
+      if (ownerRe && ownerRe.test(name)) return r('own', 'transfer_internal', direction === 'in' ? 'From my other account' : 'To my other account', { note: nn.note });
+      if (direction === 'in') return r('income', 'income', name, { note: nn.note });
+      return r('person', 'expense', name, { category_id: 'transfer_orang', note: nn.note });
+    }
+    if (/KR OTOMATIS|LLG-/.test(d)) {
+      var from = rest.replace(/LLG-\S+/i, ' ').trim();
+      if (/KREDIVO/i.test(from)) return r('own', 'transfer_internal', 'Kredivo loan', { to_account: 'kredivo' });
+      return r(direction === 'in' ? 'income' : 'expense', direction === 'in' ? 'income' : 'expense', from || 'Transfer');
+    }
+    return r(direction === 'in' ? 'income' : 'expense', direction === 'in' ? 'income' : 'expense', rest || d);
+  }
+
+  /** BCA credit card row → Diana fields. cells: description cells (merchant first, location after). */
+  function classifyCard(desc, cells, direction) {
+    var d = String(desc || '').toUpperCase().replace(/\s+/g, ' ').trim();
+    var r = function (kind, type, merchant, extra) {
+      var o = { kind: kind, type: type, direction: direction, merchant: titleName(merchant).slice(0, 80), note: '' };
+      for (var k in extra || {}) o[k] = extra[k];
+      return o;
+    };
+    var m;
+    if (/^PEMBAYARAN\b/.test(d)) return r('card_payment', 'transfer_internal', 'Card payment', { category_id: 'transfer_internal' });
+    if (/^TRANSFER (KE|DARI) \d{8,}/.test(d)) return r('skip', 'transfer_internal', 'Between my BCA cards');
+    if ((m = /^CICILAN BCA KE (\d+) DARI (\d+),?\s*(.*)$/.exec(d))) {
+      return r('instalment', 'expense', 'Instalment ' + (+m[1]) + '/' + (+m[2]) + ' · ' + m[3], { category_id: 'cicilan', plan_ref: m[3].trim() });
+    }
+    if ((m = /^REVERSAL CICILAN BCA (.*)$/.exec(d))) return r('reversal', 'refund', 'Moved to instalments · ' + m[1], { plan_ref: m[1].trim() });
+    if (/^BIAYA BUNGA\b/.test(d)) return r('fee', 'fee', 'Card interest', { category_id: 'biaya_bank' });
+    if (/^BIAYA KETERLAMBATAN\b/.test(d)) return r('fee', 'fee', 'Late payment fee', { category_id: 'biaya_bank' });
+    if (/^(BIAYA|BEA METERAI|IURAN)\b/.test(d)) return r('fee', 'fee', titleName(desc), { category_id: 'biaya_bank' });
+    if (direction === 'in') return r('refund', 'refund', cells[0] || d);
+    return r('expense', 'expense', cells[0] || d);
+  }
+
+  // ---------------------------------------------------------------- BCA savings e-statement
+
+  function parseSavings(pages, ownerRe) {
+    var ls = lines(pages);
+    var res = { format: 'bca_savings', bank: 'BCA', account_type: 'bank', account_no: '', period: null, rows: [], problems: [], totals: null };
+    var skipPage = {}, header = {}, cur = null, opening = null, summary = {};
+    var y = null, mo = null;
+    // pass 1: page currency (foreign "Poket Valas" pages are skipped), account number, period
+    ls.forEach(function (l) {
+      var t = l.text.toUpperCase();
+      var m;
+      if ((m = /\bMATA UANG\W+([A-Z]{3})\b/.exec(t)) && m[1] !== 'IDR') skipPage[l.page] = true;
+      if (!res.account_no && (m = /\bNO\. ?REKENING\W+([\d-]{6,})/.exec(t))) res.account_no = m[1].replace(/-/g, '');
+      if (!res.period && (m = /\bPERIODE\W+([A-Z]+) (\d{4})/.exec(t)) && MONTHS[m[1]]) {
+        mo = MONTHS[m[1]]; y = +m[2];
+        res.period = { from: ymd(y, mo, 1), to: ymd(y, mo, lastDay(y, mo)) };
+      }
+    });
+    if (!res.period) { res.problems.push('no_period'); return res; }
+
+    function close() { if (cur) { res.rows.push(cur); cur = null; } }
+
+    ls.forEach(function (l) {
+      if (skipPage[l.page]) return;
+      var c = l.cells, t = l.text.toUpperCase(), m;
+      if (/^TANGGAL\b.*KETERANGAN.*MUTASI/.test(t)) { close(); header[l.page] = true; return; }
+      if (!header[l.page]) return;
+      if (/^BERSAMBUNG/.test(t)) { close(); header[l.page] = false; return; }
+      if ((m = /^(SALDO AWAL|MUTASI CR|MUTASI DB|SALDO AKHIR)\b/.exec(t))) {
+        close();
+        var ai = -1;
+        c.forEach(function (x, i) { if (ai < 0 && centsUS(x) !== null) ai = i; });
+        var cnt = ai >= 0 && /^\d+$/.test(c[ai + 1] || '') ? +c[ai + 1] : null;
+        summary[m[1]] = { cents: ai >= 0 ? centsUS(c[ai]) : null, count: cnt };
+        return;
+      }
+      if (/^\d{2}\/\d{2}$/.test(c[0])) {
+        close();
+        var dd = +c[0].slice(0, 2), mm = +c[0].slice(3, 5);
+        var rest = c.slice(1);
+        var amounts = [], db = false, parts = [];
+        rest.forEach(function (x, i) {
+          var v = centsUS(x);
+          if (v !== null) { amounts.push(v); return; }
+          if (x === 'DB') { db = true; return; }
+          if (/^\d{4}$/.test(x) && i + 1 < rest.length && centsUS(rest[i + 1]) !== null) return; // CBG (branch code)
+          parts.push(x);
+        });
+        if (/^SALDO AWAL$/i.test(parts.join(' '))) { opening = amounts[0]; return; }
+        cur = {
+          posted: ymd(y, mm, dd), date: null, parts: parts, cents: amounts[0], balance: amounts.length > 1 ? amounts[1] : null,
+          direction: db ? 'out' : 'in', line: l.text
+        };
+        if (amounts[0] === undefined) { cur.cents = null; }
+        return;
+      }
+      if (cur) cur.parts = cur.parts.concat(c);
+    });
+    close();
+
+    // dates, checks
+    var bal = opening, cr = 0, dbs = 0, ncr = 0, ndb = 0;
+    res.rows = res.rows.map(function (row, i) {
+      var desc = row.parts.join(' ');
+      var out = finishBankRow(row, desc, y, res.period, ownerRe);
+      out.i = i;
+      if (row.cents === null) { out.unreadable = true; res.problems.push('row_unreadable'); return out; }
+      if (row.direction === 'in') { cr += row.cents; ncr++; } else { dbs += row.cents; ndb++; }
+      if (bal !== null) bal += row.direction === 'in' ? row.cents : -row.cents;
+      if (row.balance !== null && bal !== null && bal !== row.balance) {
+        res.problems.push('balance_mismatch'); out.balance_problem = true; bal = row.balance;
+      }
+      return out;
+    });
+    var S = function (k) { return summary[k] || {}; };
+    res.opening = opening !== null ? rupiah(opening) : (S('SALDO AWAL').cents != null ? rupiah(S('SALDO AWAL').cents) : null);
+    res.closing = S('SALDO AKHIR').cents != null ? rupiah(S('SALDO AKHIR').cents) : null;
+    res.totals = { in: rupiah(cr), out: rupiah(dbs), count_in: ncr, count_out: ndb };
+    var ok = S('SALDO AKHIR').cents != null && S('MUTASI CR').cents === cr && S('MUTASI DB').cents === dbs &&
+      (S('MUTASI CR').count === null || S('MUTASI CR').count === ncr) && (S('MUTASI DB').count === null || S('MUTASI DB').count === ndb) &&
+      (opening === null || opening + cr - dbs === S('SALDO AKHIR').cents);
+    if (!ok) res.problems.push('totals_mismatch');
+    res.verified = ok && res.problems.length === 0;
+    res.complete = S('SALDO AKHIR').cents != null;
+    return res;
+  }
+
+  /** Original date of a savings/mutasi row from its description (the row date is the posting date). */
+  function dateFromDesc(desc, year, period) {
+    var d = String(desc || '').toUpperCase();
+    var cand = [], m;
+    if ((m = /TANGGAL ?:\s?(\d{2})\/(\d{2})/.exec(d))) cand.push([+m[1], +m[2]]);
+    if ((m = /TGL\W{0,2}(\d{2})\/(\d{2})/.exec(d))) cand.push([+m[1], +m[2]]);
+    else if ((m = /TGL\W?[1IL:;]?\s?(\d{2})(\d{2})\b/.exec(d))) { cand.push([+m[2], +m[1]]); cand.push([+m[1], +m[2]]); } // myBCA: TGL: MMDD
+    if ((m = /KARTU DEBIT (\d{2})\/(\d{2})/.exec(d))) cand.push([+m[1], +m[2]]);
+    if ((m = /\b(\d{2})(\d{2})\/(?:FT|AD)[A-Z]{3}\//.exec(d))) cand.push([+m[1], +m[2]]);
+    var lo = addDays(period.from, -10), hi = addDays(period.to, 1);
+    for (var i = 0; i < cand.length; i++) {
+      var dd = cand[i][0], mm = cand[i][1];
+      var yy = mm > +period.to.slice(5, 7) && +period.to.slice(0, 4) === year ? year - 1 : year;
+      if (!validDate(yy, mm, dd)) continue;
+      var s = ymd(yy, mm, dd);
+      if (s >= lo && s <= hi) return s;
+    }
+    return null;
+  }
+
+  function finishBankRow(row, desc, year, period, ownerRe) {
+    var cls = classifyBank(desc, row.direction, ownerRe);
+    var date = dateFromDesc(desc, year, period) || row.posted;
+    return {
+      date: date, posted: row.posted || null, pending: !!row.pending, direction: row.direction,
+      amount: row.cents !== null && row.cents !== undefined ? rupiah(row.cents) : null, cents: row.cents,
+      desc: desc.replace(/\s+/g, ' ').trim().slice(0, 200), kind: cls.kind, type: cls.type, merchant: cls.merchant,
+      category_id: cls.category_id || '', to_account: cls.to_account || '', note: cls.note || ''
+    };
+  }
+
+  // ---------------------------------------------------------------- myBCA mutasi (OCR)
+
+  function parseMutasi(pages, ownerRe) {
+    var ls = lines(pages);
+    var res = { format: 'bca_mutasi', bank: 'BCA', account_type: 'bank', account_no: '', period: null, rows: [], problems: [], totals: null, ocr: true };
+    var m, totalPages = null;
+    ls.forEach(function (l) {
+      var t = l.text.toUpperCase();
+      if (!res.account_no && (m = /\bNO\. ?REKENING\W+([\d-]{8,})/.exec(t))) res.account_no = m[1].replace(/-/g, '');
+      if (!res.period && (m = /PERIODE\W+(\d{1,2})\/(\d{1,2})\/(\d{4})\s*-\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(t))) {
+        res.period = { from: ymd(+m[3], +m[2], +m[1]), to: ymd(+m[6], +m[5], +m[4]) };
+      }
+      if (totalPages === null && (m = /^HALAMAN\W+.*\/\s*(\d+)\s*$/.exec(t))) totalPages = +m[1];
+    });
+    if (!res.period) { res.problems.push('no_period'); return res; }
+    var year = +res.period.to.slice(0, 4);
+    var started = false, cur = null;
+    function close() { if (cur) { res.rows.push(cur); cur = null; } }
+    ls.forEach(function (l) {
+      var c = l.cells, t = l.text.toUpperCase();
+      if (/^(NO\. ?REKENING|NAMA|HALAMAN|JENIS TRANSAKSI|PERIODE|MATA UANG)\b/.test(t)) { close(); started = false; return; }
+      if (/^(CATATAN|APABILA|SAMPAI DENGAN|DATA YANG|BCA BERHAK|MUTASI REKENING|TANGGAL\b.*KETERANGAN)/.test(t)) { close(); started = true; return; }
+      if (!started) return;
+      var amtIdx = -1;
+      c.forEach(function (x, i) { if (amtIdx < 0 && centsUS(x) !== null) amtIdx = i; });
+      var dateLike = /^(PEND\b|\d{1,2}\s?[\/\d])/.test(c[0]);
+      if (amtIdx >= 0 || dateLike) {
+        close();
+        var dirCell = amtIdx >= 0 ? c.slice(amtIdx + 1).join(' ').toUpperCase() : '';
+        var direction = /C/.test(dirCell) ? 'in' : (/B/.test(dirCell) ? 'out' : null);
+        var pending = /^PEND\b/.test(c[0]);
+        var dateCell = dateLike ? c[0] : '';
+        var parts = c.slice(dateLike ? 1 : 0, amtIdx >= 0 ? amtIdx : c.length);
+        if (dateLike && c[0].indexOf(' ') > 0) parts.unshift(c[0].replace(/^\S+\s*/, '')); // "19/12/2.. TGL:1218" merged by OCR
+        cur = { dateCell: dateCell, pending: pending, parts: parts, cents: amtIdx >= 0 ? centsUS(c[amtIdx]) : null, direction: direction };
+        return;
+      }
+      if (cur) cur.parts = cur.parts.concat(c);
+    });
+    close();
+    var fromMo = +res.period.from.slice(5, 7), toMo = +res.period.to.slice(5, 7);
+    res.rows = res.rows.map(function (row, i) {
+      var desc = row.parts.join(' ');
+      // posting date from the (often cut off) date cell: day = first two digits, month from the period
+      var posted = null;
+      var dm = /^(\d{1,2})\s?\/?\s?(\d{1,2})?/.exec(row.dateCell || '');
+      if (dm) {
+        var dd = +dm[1];
+        [toMo, fromMo].some(function (mm) {
+          var yy = mm > toMo ? year - 1 : year;
+          if (!validDate(yy, mm, dd)) return false;
+          var s = ymd(yy, mm, dd);
+          if (s >= res.period.from && s <= res.period.to) { posted = s; return true; }
+          return false;
+        });
+      }
+      var out = finishBankRow({ direction: row.direction || 'out', cents: row.cents, posted: posted || res.period.to, pending: row.pending }, desc, year, res.period, ownerRe);
+      out.i = i;
+      out.ocr = true;
+      if (row.pending) { out.date = dateFromDesc(desc, year, res.period) || res.period.to; }
+      if (row.cents === null || !row.direction) { out.unreadable = true; res.problems.push('row_unreadable'); }
+      return out;
+    });
+    res.total_pages = totalPages;
+    res.pages_seen = (pages || []).length;
+    res.complete = totalPages !== null && res.pages_seen >= totalPages;
+    if (totalPages !== null && res.pages_seen < totalPages) res.problems.push('pages_missing');
+    var tin = 0, tout = 0;
+    res.rows.forEach(function (r) { if (r.unreadable) return; if (r.direction === 'in') tin += r.amount; else tout += r.amount; });
+    res.totals = { in: tin, out: tout, count_in: null, count_out: null };
+    res.verified = false; // no balances on this export: amounts are checked only by matching
+    return res;
+  }
+
+  // ---------------------------------------------------------------- BCA credit card statement
+
+  function parseCard(pages) {
+    var ls = lines(pages);
+    var res = { format: 'bca_card', bank: 'BCA', account_type: 'credit_card', account_no: '', period: null, rows: [], problems: [], totals: null };
+    var m, sy = null, sm = null, sd = null, newBill = null;
+    ls.forEach(function (l) {
+      var t = l.text.toUpperCase();
+      if (sy === null && (m = /TANGGAL REKENING\W+(\d{1,2}) ([A-Z]+) (\d{4})/.exec(t)) && MONTHS[m[2]]) { sd = +m[1]; sm = MONTHS[m[2]]; sy = +m[3]; }
+      if (!res.account_no && (m = /NOMOR CUSTOMER\W+(\d{6,})/.exec(t))) res.account_no = m[1];
+      if (newBill === null && (m = /^TAGIHAN BARU\W+RP\s?([\d.,]+)/.exec(t))) newBill = centsID(m[1]);
+    });
+    if (sy === null) { res.problems.push('no_period'); return res; }
+    var stmtDate = ymd(sy, sm, sd);
+    res.statement_date = stmtDate;
+    var sections = [], sec = null, last = null, total = null;
+    ls.forEach(function (l) {
+      var c = l.cells, t = l.text.toUpperCase();
+      if (/^SALDO SEBELUMNYA\b/.test(t)) {
+        sec = { prev: centsID(c[c.length - 1]), sum: 0, subtotal: null, card: '' };
+        sections.push(sec); last = null; return;
+      }
+      if (!sec) return;
+      if ((m = /^\d{4}-\d{2}XX-XXXX-(\d{4})$/.exec(c[0]))) { sec.card = m[1]; last = null; return; }
+      if (/^SUBTOTAL TRANSAKSI\b/.test(t)) { last = null; return; }
+      if (/^SUBTOTAL\b/.test(t)) { sec.subtotal = centsID(c[c.length - 1]); last = null; return; }
+      if (/^TOTAL\b/.test(t)) { total = centsID(c[c.length - 1]); last = null; sec = null; return; }
+      if (/^\d{2}-[A-Z]{3}$/.test(c[0]) && /^\d{2}-[A-Z]{3}$/.test(c[1] || '')) {
+        var cr = c[c.length - 1] === 'CR';
+        var amtCell = cr ? c[c.length - 2] : c[c.length - 1];
+        var cents = centsID(amtCell);
+        var desc = c.slice(2, c.length - (cr ? 2 : 1));
+        var date = cardDate(c[0], sy, sm), posted = cardDate(c[1], sy, sm);
+        last = { date: date, posted: posted, cells: desc, cents: cents, direction: cr ? 'in' : 'out', card: sec.card, extra: '' };
+        if (cents !== null) sec.sum += cr ? -cents : cents;
+        res.rows.push(last);
+        return;
+      }
+      if (last && /^\(.*\)$/.test(l.text)) { last.extra = l.text; return; } // foreign currency: "(USD 22,20 X 18.462,84)"
+      last = null;
+    });
+    var okSections = sections.length > 0 && sections.every(function (s) { return s.prev !== null && s.subtotal !== null && s.prev + s.sum === s.subtotal; });
+    var sumSub = sections.reduce(function (a, s) { return a + (s.subtotal || 0); }, 0);
+    var ok = okSections && total !== null && sumSub === total && (newBill === null || newBill === total);
+    if (!ok) res.problems.push('totals_mismatch');
+    var prevAll = sections.reduce(function (a, s) { return a + (s.prev || 0); }, 0);
+    res.opening = rupiah(prevAll);
+    res.closing = total !== null ? rupiah(total) : null;
+    res.period = { from: null, to: stmtDate };
+    var tin = 0, tout = 0;
+    res.rows = res.rows.map(function (row, i) {
+      var desc = row.cells.join(' ');
+      var cls = classifyCard(desc, row.cells, row.direction);
+      var out = {
+        i: i, date: row.date, posted: row.posted, pending: false, direction: row.direction, amount: row.cents !== null ? rupiah(row.cents) : null,
+        cents: row.cents, desc: (desc + (row.extra ? ' ' + row.extra : '')).slice(0, 200), kind: cls.kind, type: cls.type,
+        merchant: cls.merchant, category_id: cls.category_id || '', to_account: '', note: (row.card ? 'Card ' + row.card : '') + (row.extra ? (row.card ? ' · ' : '') + row.extra : ''),
+        plan_ref: cls.plan_ref || ''
+      };
+      if (row.cents === null) { out.unreadable = true; res.problems.push('row_unreadable'); }
+      else if (row.direction === 'in') tin += out.amount; else tout += out.amount;
+      if (!res.period.from || out.date < res.period.from) res.period.from = out.date;
+      return out;
+    });
+    res.period.from = res.period.from || addDays(stmtDate, -31);
+    res.totals = { in: tin, out: tout, count_in: null, count_out: null };
+    res.verified = ok && res.problems.length === 0;
+    res.complete = ok;
+    return res;
+  }
+
+  function cardDate(s, sy, sm) {
+    var dd = +s.slice(0, 2), mm = MONTHS[s.slice(3)];
+    var yy = mm > sm ? sy - 1 : sy;
+    return ymd(yy, mm, dd);
+  }
+
+  /**
+   * Read pages. ctx: { owner_names: 'YOGA,...' }.
+   * Returns { format, bank, account_type, account_no, period:{from,to}, opening, closing, totals, rows, problems, verified, complete }
+   * or { format: null } when the document is not a known statement.
+   */
+  function parse(pages, ctx) {
+    ctx = ctx || {};
+    var owners = String(ctx.owner_names || '').split(',').map(function (s) { return s.trim().toUpperCase(); }).filter(Boolean);
+    var ownerRe = owners.length ? new RegExp('\\b(' + owners.map(function (s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('|') + ')\\b') : null;
+    var f = detect(pages);
+    var res;
+    if (f === 'bca_savings') res = parseSavings(pages, ownerRe);
+    else if (f === 'bca_card') res = parseCard(pages);
+    else if (f === 'bca_mutasi') res = parseMutasi(pages, ownerRe);
+    else return { format: null, rows: [], problems: ['unknown_format'] };
+    var seen = {};
+    res.problems = res.problems.filter(function (p) { if (seen[p]) return false; seen[p] = true; return true; });
+    // stable key per row: same date, direction and amount get a running number (two Rp10,000 top-ups the same day)
+    var n = {};
+    res.rows.forEach(function (r) {
+      if (r.amount === null) { r.key = ''; return; }
+      var k = (r.pending ? 'PEND' : r.date) + '|' + r.direction + '|' + r.amount;
+      n[k] = (n[k] || 0) + 1;
+      r.key = 'st:' + k + '|' + n[k];
+    });
+    return res;
+  }
+
+  // ---------------------------------------------------------------- matching
+
+  function jktDate(iso) { var p = U().jktParts(iso); return ymd(p.y, p.m, p.d); }
+
+  /**
+   * Match statement rows with recorded transactions of the same account.
+   * txs: Transactions of that account (any status). opts: { window_days (3), complete, period }
+   * Returns { pairs: { rowIndex: txId }, near: { rowIndex: txId }, missing: [txId] }
+   *   pairs  exact amount + direction, date within ±window (closest first; one transaction per row)
+   *   near   same direction and day, amount off by ≤ 2% (max Rp5,000), only when nothing exact fits
+   *   missing recorded in the statement's date range but not on the statement (only for complete statements)
+   */
+  function match(rows, txs, opts) {
+    opts = opts || {};
+    var win = opts.window_days === undefined ? 3 : opts.window_days;
+    var live = (txs || []).filter(function (t) { return t.status !== 'void'; });
+    var used = {}, pairs = {}, near = {};
+    // 1. already imported (same key)
+    rows.forEach(function (r) {
+      if (!r.key || r.unreadable) return;
+      var hit = live.filter(function (t) { return t.stmt_ref === r.key && !used[t.id]; })[0];
+      if (hit) { pairs[r.i] = hit.id; used[hit.id] = true; }
+    });
+    // 2. exact amount, closest date
+    var cands = [];
+    rows.forEach(function (r) {
+      if (pairs[r.i] !== undefined || r.unreadable || r.kind === 'skip') return;
+      live.forEach(function (t) {
+        if (used[t.id] || t.direction !== r.direction || t.amount !== r.amount) return;
+        var gap = dayNo(jktDate(t.occurred_at)) - dayNo(r.date);
+        var ok = r.pending ? (opts.period ? jktDate(t.occurred_at) >= addDays(opts.period.from, -1) : Math.abs(gap) <= win) : Math.abs(gap) <= win;
+        if (ok) cands.push({ r: r.i, t: t.id, gap: r.pending ? 0 : Math.abs(gap), at: U().ms(t.occurred_at) });
+      });
+    });
+    cands.sort(function (a, b) { return a.gap - b.gap || a.r - b.r || a.at - b.at; });
+    cands.forEach(function (c) {
+      if (pairs[c.r] !== undefined || used[c.t]) return;
+      pairs[c.r] = c.t; used[c.t] = true;
+    });
+    // 3. near amount (a typed amount that is slightly off), same day only, unique candidate
+    rows.forEach(function (r) {
+      if (pairs[r.i] !== undefined || r.unreadable || r.kind === 'skip' || r.pending) return;
+      var tol = Math.min(5000, Math.max(1, Math.round(r.amount * 0.02)));
+      var hits = live.filter(function (t) {
+        return !used[t.id] && !t.stmt_ref && t.direction === r.direction && t.amount !== r.amount && Math.abs(t.amount - r.amount) <= tol &&
+          jktDate(t.occurred_at) === r.date;
+      });
+      if (hits.length === 1) { near[r.i] = hits[0].id; used[hits[0].id] = true; }
+    });
+    var missing = [];
+    if (opts.complete && opts.period && opts.period.from && opts.period.to) {
+      live.forEach(function (t) {
+        if (used[t.id] || t.stmt_ref === 'kept' || t.status === 'void') return;
+        var d = jktDate(t.occurred_at);
+        if (d >= opts.period.from && d <= opts.period.to) missing.push(t.id);
+      });
+    }
+    return { pairs: pairs, near: near, missing: missing };
+  }
+
+  return {
+    parse: parse, detect: detect, match: match, lines: lines, classifyBank: classifyBank, classifyCard: classifyCard,
+    centsUS: centsUS, centsID: centsID, dateFromDesc: dateFromDesc, jktDate: jktDate
   };
 })();
 
@@ -2741,6 +3276,8 @@ var ROUTES_ = {
   'installment.cancel': { write: true, fn: function (d) { return Recon.installmentCancel(d); } },
   'insights.get': { fn: function (d) { return Insights.get(d); } },
   'export.csv': { fn: function (d) { return Insights.exportCsv(d); } },
+  'statement.preview': { fn: function (d) { return Statement.preview(d); } },
+  'statement.apply': { write: true, fn: function (d) { return Statement.apply(d); } },
   'settings.get': { fn: function () { return { data: Repo.settings() }; } },
   'settings.update': { write: true, fn: function (d) { return Api.settingsUpdate(d); } }
 };
@@ -3369,6 +3906,58 @@ var Repo = (function () {
     return obj;
   }
 
+  /** Append many rows in one write (statement import: ~100 rows would take 30 s one by one). */
+  function insertMany(table, objs) {
+    if (!objs || !objs.length) return objs || [];
+    var sh = sheet(table);
+    var h = header(table);
+    var rows = objs.map(function (o) { return objToRow(table, h, o); });
+    sh.getRange(sh.getLastRow() + 1, 1, rows.length, h.length).setValues(rows);
+    tcDrop(table);
+    return objs;
+  }
+
+  /**
+   * Patch many rows: re-reads the table from the sheet once (exact rows, no stale cache), then writes
+   * each run of consecutive changed rows in one call. items: [{ key, patch }]. Returns the new objects.
+   */
+  function updateMany(table, items, keyField) {
+    if (!items || !items.length) return [];
+    keyField = keyField || 'id';
+    var saved = useTableCache_;
+    useTableCache_ = false;
+    tcDrop(table);
+    delete headers_[table];
+    var rows;
+    try { rows = all(table); } finally { useTableCache_ = saved; }
+    var byKey = {};
+    rows.forEach(function (r) { byKey[r[keyField]] = r; });
+    var changed = {};
+    var out = items.map(function (it) {
+      var cur = byKey[it.key];
+      if (!cur) throw userError('not_found');
+      var next = {};
+      for (var k in cur) next[k] = cur[k];
+      for (var p in it.patch) next[p] = it.patch[p];
+      byKey[it.key] = next;
+      changed[next._row] = next;
+      return next;
+    });
+    var h = header(table);
+    var nums = Object.keys(changed).map(Number).sort(function (a, b) { return a - b; });
+    var sh = sheet(table);
+    for (var i = 0; i < nums.length;) {
+      var j = i;
+      while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+      var block = [];
+      for (var x = i; x <= j; x++) block.push(objToRow(table, h, changed[nums[x]]));
+      sh.getRange(nums[i], 1, block.length, h.length).setValues(block);
+      i = j + 1;
+    }
+    tcDrop(table);
+    return out;
+  }
+
   function findBy(table, field, value) {
     var rows = all(table);
     for (var i = 0; i < rows.length; i++) if (rows[i][field] === value) return rows[i];
@@ -3517,7 +4106,7 @@ var Repo = (function () {
   function resetRequestCache() { cache_ = {}; headers_ = {}; tcData_ = {}; tcLoaded_ = false; tcVer_ = null; useTableCache_ = false; }
 
   return {
-    all: all, tail: tail, insert: insert, update: update, updateRow: updateRow, remove: remove, removeRow: removeRow, findBy: findBy, newId: newId,
+    all: all, tail: tail, insert: insert, insertMany: insertMany, updateMany: updateMany, update: update, updateRow: updateRow, remove: remove, removeRow: removeRow, findBy: findBy, newId: newId,
     settings: settings, setSetting: setSetting, audit: audit, logError: logError, sha256Hex: sha256Hex,
     readCacheGet: readCacheGet, readCachePut: readCachePut, readCacheBust: readCacheBust,
     resetRequestCache: resetRequestCache, setTableCache: setTableCache, userError: userError, strip: strip,
@@ -3673,6 +4262,245 @@ function telegramWebhookInfo() {
 function telegramDeleteWebhook() {
   Logger.log(JSON.stringify(Telegram.api('deleteWebhook', {})));
 }
+
+// ===== statement.gs =====
+/**
+ * Diana — bank statement import (owner request 2026-12-22). Reading/matching logic: core/statement.js.
+ *
+ * statement.preview { pages, account_id?, fixes? }  read-only: what an import would do
+ * statement.apply   { pages, account_id?, fixes?, exclude?: [row i], flag_missing?: true }
+ *
+ * On a match the statement confirms the recorded transaction (stmt_ref), a pending one is confirmed, and a
+ * generic merchant ("Payment", "Shopping") is replaced by the statement's merchant. Rows not recorded are
+ * added (source 'statement'). Recorded transactions inside a complete statement's dates that are not on it
+ * go to Review ("Keep it" / "Remove"); nothing is deleted automatically.
+ */
+var Statement = (function () {
+  var MAX_PAGES = 40, MAX_LINES = 400, MAX_CELLS = 30;
+
+  function cleanPages(pages) {
+    if (!Array.isArray(pages) || !pages.length) throw Repo.userError('statement_empty');
+    return pages.slice(0, MAX_PAGES).map(function (p) {
+      var lines = Array.isArray(p && p.lines) ? p.lines.slice(0, MAX_LINES) : [];
+      return {
+        ocr: !!(p && p.ocr),
+        lines: lines.map(function (l) { return (Array.isArray(l) ? l : []).slice(0, MAX_CELLS).map(function (c) { return String(c === null || c === undefined ? '' : c).slice(0, 200); }); })
+      };
+    });
+  }
+
+  function guessAccount(parsed, accounts) {
+    var live = accounts.filter(function (a) { return a.active !== false; });
+    var fam = String(parsed.bank || '').toUpperCase();
+    var hit = live.filter(function (a) { return a.type === parsed.account_type && String(a.family || '').toUpperCase() === fam; })[0];
+    return hit || live.filter(function (a) { return a.type === parsed.account_type; })[0] || null;
+  }
+
+  function slim(t) {
+    return { id: t.id, occurred_at: t.occurred_at, amount: t.amount, direction: t.direction, merchant_raw: t.merchant_raw, category_id: t.category_id, status: t.status, type: t.type, source: t.source };
+  }
+
+  /** Read + match. Shared by preview and apply so both see exactly the same plan. */
+  function plan(d) {
+    var settings = Repo.settings();
+    var parsed = DianaStatement.parse(cleanPages(d.pages), { owner_names: settings.owner_names });
+    if (!parsed.format) throw Repo.userError('statement_unknown');
+    // amounts typed by the owner for rows the image reader could not read
+    var fixes = d.fixes && typeof d.fixes === 'object' ? d.fixes : {};
+    parsed.rows.forEach(function (r) {
+      var v = DianaUtil.toInt(String(fixes[r.i] === undefined ? '' : fixes[r.i]).replace(/[^\d]/g, ''), 0);
+      if (r.unreadable && v > 0) { r.amount = v; r.unreadable = false; r.fixed = true; r.key = 'st:' + r.date + '|' + r.direction + '|' + v + '|f' + r.i; }
+    });
+    var accounts = Repo.all('Accounts');
+    var account = d.account_id ? accounts.filter(function (a) { return a.id === d.account_id; })[0] : guessAccount(parsed, accounts);
+    if (!account) throw Repo.userError('invalid_account');
+
+    var all = Repo.all('Transactions');
+    var mine = all.filter(function (t) { return t.account_id === account.id && t.status !== 'void'; });
+    var unread = parsed.rows.filter(function (r) { return r.unreadable; }).length;
+    // "not on the statement" only when the statement is complete and every row was read
+    var complete = !!parsed.complete && !unread && (parsed.verified || parsed.format === 'bca_mutasi') &&
+      parsed.problems.every(function (p) { return p === 'row_unreadable'; });
+    var m = DianaStatement.match(parsed.rows, mine, { complete: complete, period: parsed.period });
+    var byId = {};
+    mine.forEach(function (t) { byId[t.id] = t; });
+
+    var cats = Svc.categoriesById();
+    var cctx = Svc.catCtx(settings);
+    var items = parsed.rows.map(function (r) {
+      var it = {
+        i: r.i, date: r.date, pending: r.pending, direction: r.direction, amount: r.amount, merchant: r.merchant, desc: r.desc,
+        kind: r.kind, note: r.note, ocr: !!r.ocr, fixed: !!r.fixed, key: r.key, action: '', changes: [], tx: null, patch: null, build: null
+      };
+      if (r.unreadable) { it.action = 'unreadable'; return it; }
+      if (r.kind === 'skip') { it.action = 'skip'; return it; }
+      var pairId = m.pairs[r.i], nearId = m.near[r.i];
+      var t = byId[pairId || nearId];
+      if (t) {
+        var patch = {};
+        if (t.stmt_ref !== r.key) patch.stmt_ref = r.key;
+        if (nearId) { patch.amount = r.amount; it.changes.push('Amount ' + DianaUtil.formatRp(t.amount) + ' → ' + DianaUtil.formatRp(r.amount)); }
+        if (t.status === 'pending') { patch.status = 'confirmed'; it.changes.push('Went through'); }
+        if (t.stmt_ref === 'missing' && t.status === 'needs_review') { patch.status = 'confirmed'; }
+        var specific = r.merchant && !DianaCategorize.isGenericMerchant(DianaUtil.normalizeMerchant(r.merchant)) && (r.kind === 'expense' || r.kind === 'person');
+        if (specific && DianaCategorize.isGenericMerchant(t.merchant_norm) && t.type !== 'transfer_internal') {
+          patch.merchant_raw = r.merchant;
+          patch.merchant_norm = DianaUtil.normalizeMerchant(r.merchant);
+          it.changes.push('Merchant "' + (t.merchant_raw || '—') + '" → "' + r.merchant + '"');
+          if (t.category_source !== 'user' && t.category_source !== 'merchant_rule') {
+            var c = DianaCategorize.categorize({ type: t.type, direction: t.direction, amount: t.amount, merchant_norm: patch.merchant_norm, text: r.merchant }, cctx);
+            if (c.category_id !== t.category_id && c.confidence >= 0.7 && cats[c.category_id]) {
+              patch.category_id = c.category_id; patch.category_source = c.category_source; patch.confidence = c.confidence;
+              it.changes.push('Category → ' + cats[c.category_id].name);
+              if (t.status === 'needs_review' && DianaReview.kind(t, {}) === 'category') patch.status = 'confirmed';
+            }
+          }
+        }
+        it.tx = slim(t);
+        it.patch = patch;
+        it.action = nearId ? 'fix_amount' : (it.changes.length ? 'update' : 'verified');
+        return it;
+      }
+      it.action = 'new';
+      it.build = newTxFields(r, account, cctx, cats);
+      it.category_id = it.build.category_id;
+      return it;
+    });
+
+    // a REVERSAL CICILAN (purchase moved to instalments) takes the category of that purchase, so they cancel out
+    items.forEach(function (it) {
+      if (it.kind !== 'reversal' || !it.build) return;
+      var ref = String(parsed.rows[it.i].plan_ref || '').toUpperCase().slice(0, 12);
+      var buy = items.filter(function (x) {
+        return x.direction === 'out' && x.amount === it.amount && x.kind === 'expense' && String(x.merchant || '').toUpperCase().slice(0, 12) === ref;
+      })[0];
+      if (buy) {
+        var cat = buy.tx ? buy.tx.category_id : (buy.build && buy.build.category_id);
+        if (cat) { it.build.category_id = cat; it.category_id = cat; it.build.category_source = 'default'; }
+        it.link_to = buy.i;
+      }
+    });
+
+    var missing = m.missing.map(function (id) { return slim(byId[id]); });
+    var counts = { verified: 0, update: 0, fix_amount: 0, new: 0, skip: 0, unreadable: 0, missing: missing.length };
+    items.forEach(function (it) { counts[it.action]++; });
+    return { parsed: parsed, account: account, items: items, missing: missing, counts: counts, complete: complete };
+  }
+
+  /** Fields of a new transaction for a statement row. */
+  function newTxFields(r, account, cctx, cats) {
+    var type = r.type, cat = r.category_id, source = 'default', conf = 0.9, status = 'confirmed';
+    if (type === 'transfer_internal') cat = 'transfer_internal';
+    else if (type === 'fee') cat = cat || 'biaya_bank';
+    else if (r.kind === 'instalment') cat = 'cicilan';
+    else if (r.kind === 'person') { cat = 'transfer_orang'; conf = 0.5; status = 'needs_review'; }
+    else {
+      var c = DianaCategorize.categorize({ type: type, direction: r.direction, amount: r.amount, merchant_norm: DianaUtil.normalizeMerchant(r.merchant), text: r.merchant }, cctx);
+      if (c.type === 'transfer_internal') { type = 'transfer_internal'; }
+      cat = c.category_id; source = c.category_source; conf = c.confidence;
+      status = conf >= 0.7 || type === 'refund' ? 'confirmed' : 'needs_review';
+      if (type === 'income' && conf < 0.7) status = 'needs_review';
+    }
+    if (!cats[cat]) cat = r.direction === 'in' ? 'hadiah' : 'lain';
+    // history from before Diana tracked this account: saved with the best guess instead of filling Review
+    if (status === 'needs_review' && account.opening_date && r.date < DianaStatement.jktDate(account.opening_date)) status = 'confirmed';
+    var note = [r.note, 'Statement: ' + r.desc].filter(Boolean).join(' · ').slice(0, 300);
+    return { type: type, category_id: cat, category_source: source, confidence: conf, status: status, merchant_raw: r.merchant, note: note };
+  }
+
+  function view(p) {
+    var pr = p.parsed;
+    return {
+      format: pr.format, bank: pr.bank, account_no_last4: String(pr.account_no || '').slice(-4), account_id: p.account.id, account_name: p.account.name,
+      period: pr.period, opening: pr.opening === undefined ? null : pr.opening, closing: pr.closing === undefined ? null : pr.closing,
+      totals: pr.totals, verified: !!pr.verified, complete: p.complete, ocr: !!pr.ocr, problems: pr.problems, counts: p.counts,
+      rows: p.items.map(function (it) {
+        return {
+          i: it.i, date: it.date, pending: it.pending, direction: it.direction, amount: it.amount, merchant: it.merchant, desc: it.desc,
+          kind: it.kind, action: it.action, changes: it.changes, tx: it.tx, category_id: it.category_id || (it.tx && it.tx.category_id) || '',
+          ocr: it.ocr, fixed: it.fixed
+        };
+      }),
+      missing: p.missing
+    };
+  }
+
+  function preview(d) {
+    return { data: view(plan(d || {})) };
+  }
+
+  function apply(d) {
+    d = d || {};
+    var p = plan(d);
+    var skip = {};
+    (Array.isArray(d.exclude) ? d.exclude : []).forEach(function (i) { skip[+i] = true; });
+    var flagMissing = d.flag_missing !== false;
+    var now = DianaUtil.nowIso();
+    var settings = Repo.settings();
+    var today = DianaStatement.jktDate(now);
+    var created = [], updates = [], audits = [], idByRow = {};
+
+    p.items.forEach(function (it, n) {
+      if (skip[it.i]) return;
+      if (it.tx) idByRow[it.i] = it.tx.id;
+      if (it.patch && Object.keys(it.patch).length) {
+        it.patch.updated_at = now;
+        updates.push({ key: it.tx.id, patch: it.patch, before: it.tx });
+      }
+      if (it.action !== 'new') return;
+      var b = it.build;
+      var parts = it.date.split('-');
+      // statements have no time: noon, a second apart so the order of the statement is kept
+      var at = it.date === today ? now : DianaUtil.jktIso(+parts[0], +parts[1], +parts[2], 12, 0, Math.min(59, n % 60));
+      var tx = DianaTx.build({
+        id: Repo.newId('tx'), now: now, occurred_at: at, account_id: p.account.id, direction: it.direction, type: b.type,
+        amount: it.amount, merchant_raw: b.merchant_raw, category_id: b.category_id, category_source: b.category_source,
+        confidence: b.confidence, status: b.status, source: 'statement', note: b.note
+      }, settings);
+      tx.period_id = Svc.periodFor(tx.occurred_at).id;
+      tx.stmt_ref = it.key;
+      if (tx.type === 'refund') { tx.is_large_oneoff = false; }
+      created.push(tx);
+      idByRow[it.i] = tx.id;
+      it.created = tx;
+    });
+    // reversal ↔ purchase link
+    p.items.forEach(function (it) {
+      if (it.created && it.link_to !== undefined && idByRow[it.link_to]) it.created.linked_id = idByRow[it.link_to];
+    });
+    if (flagMissing) {
+      p.missing.forEach(function (t) {
+        if (t.status === 'void') return;
+        updates.push({ key: t.id, patch: { status: 'needs_review', stmt_ref: 'missing', updated_at: now }, before: t });
+      });
+    }
+
+    Repo.insertMany('Transactions', created);
+    var after = Repo.updateMany('Transactions', updates.map(function (u) { return { key: u.key, patch: u.patch }; }));
+    created.forEach(function (t) { audits.push(auditRow(now, 'transaction', t.id, 'statement_add', null, t)); });
+    after.forEach(function (t, k) { audits.push(auditRow(now, 'transaction', t.id, 'statement_match', updates[k].before, Repo.strip(t))); });
+    var summary = {
+      format: p.parsed.format, account_id: p.account.id, period: p.parsed.period, added: created.length,
+      updated: updates.length - (flagMissing ? p.missing.length : 0), flagged: flagMissing ? p.missing.length : 0,
+      verified: p.counts.verified, skipped: Object.keys(skip).length
+    };
+    audits.push(auditRow(now, 'statement', p.account.id, 'import', null, summary));
+    Repo.insertMany('AuditLog', audits);
+
+    // a changed amount before the account's last weekly check re-opens that check (PRD 10.5)
+    updates.forEach(function (u) { if (u.patch.amount !== undefined) Recon.reopenFor(p.account.id, u.before.occurred_at); });
+    var res = { data: summary };
+    var cur = Svc.periodFor(now).id;
+    if (created.concat(after).some(function (t) { return t.period_id === cur; })) res.notify = Svc.budgetCheck(cur, 'app');
+    return res;
+  }
+
+  function auditRow(at, entity, id, action, before, after) {
+    return { at: at, actor: 'user', entity: entity, entity_id: id, action: action, before_json: before ? Repo.strip(before) : '', after_json: after ? Repo.strip(after) : '' };
+  }
+
+  return { preview: preview, apply: apply, plan: plan };
+})();
 
 // ===== svc.gs =====
 /**
@@ -4147,6 +4975,7 @@ var TxEdit = (function () {
       patch.status = 'confirmed';
       if (t.status === 'possible_duplicate') patch.linked_id = '';
     }
+    if (patch.status === 'confirmed' && t.stmt_ref === 'missing') patch.stmt_ref = 'kept'; // "Keep it" after a statement import
     if (t.installment_plan_id) {
       // an instalment purchase stays an instalment; its monthly charges follow a category change
       if (patch.type !== undefined && patch.type !== t.type) delete patch.type;
