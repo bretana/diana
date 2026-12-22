@@ -385,3 +385,14 @@ a.pace { display: block; color: var(--muted); }
 .help-routine { display: grid; gap: 10px; }
 .help-routine > div { display: grid; grid-template-columns: 118px 1fr; gap: 10px; font-size: 14px; line-height: 1.4; }
 .help-routine b { font-weight: 600; }
+/* Home, compact: Safe to spend lives inside the hero */
+.hero-main { display: block; color: inherit; }
+.hero-safe { display: flex; justify-content: space-between; align-items: center; width: 100%; margin-top: 14px; padding: 12px 0 0;
+  border: 0; border-top: 0.5px solid rgba(255, 255, 255, 0.18); background: none; color: inherit; font: inherit; font-size: 15px; cursor: pointer; }
+.hero-safe span:first-child { opacity: 0.85; font-weight: 600; }
+.hero-safe .num { font-weight: 700; }
+.hero-safe .neg { color: #f0b4a8; }
+.more-notices summary { list-style: none; font-size: 13px; color: var(--muted); padding: 4px 6px 0; cursor: pointer; }
+.more-notices summary::-webkit-details-marker { display: none; }
+.more-notices summary::after { content: " ›"; }
+.more-notices[open] summary { display: none; }

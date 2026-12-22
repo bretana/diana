@@ -185,6 +185,8 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   (not a balance). Trio items are plain divs (an <a> lost its padding when an old cached CSS met new JS).
   How it works page `#/help` (More → first row; Home topbar "?" → `#/help/home`): the per-day number, the live
   Balance → Safe to spend formula, Home cards, routine, features (accordions). Update it when features change.
+  Compact Home (owner, 2026-12-22: "too busy"): no Balance / Safe / Set aside cards; Safe to spend is one tappable line inside the
+  black hero card (→ breakdown); notices show 2 + "more"; Budgets top 3 by % used; Recent 5; no Insights link (More). Keep How it works in sync.
   Budget keeps the chosen period in the address (`#/budget/P2026-11`); redraws after an edit keep the scroll position.
   Web App Version 24 (2026-12-22 17:35). Account `bca_tapres` = TAPRES 4589845975 in the BCA portfolio report = the owner's
   BCA RDN for Ajaib (stock-trading cash), NOT a locked savings plan; renamed "BCA RDN (Ajaib)" and deactivated (owner moved
