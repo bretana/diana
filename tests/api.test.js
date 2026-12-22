@@ -864,3 +864,14 @@ test('a budget with from_period starts in that period', () => {
   assert.ok(!rows.some((r) => r.category_id === 'sewa'), 'rent not budgeted before its start period');
   assert.ok(!gas.call('bootstrap', { fresh: true }).data.safe.fixed_rows.some((r) => r.category_id === 'sewa'));
 });
+
+test('Morning automation: capture {kind: morning} answers with a notification, writes nothing', () => {
+  const gas = fresh();
+  gas.call('budget.set', { category_id: 'makan', limit: 3000000 });
+  const before = gas.call('tx.list', {}).data.total;
+  const r = gas.post({ key: gas.key, action: 'capture', data: JSON.stringify({ kind: 'morning' }) });
+  assert.equal(r.ok, true);
+  assert.match(r.notify, /^☀️ /);
+  assert.match(r.notify, /Safe to spend/);
+  assert.equal(gas.call('tx.list', {}).data.total, before);
+});

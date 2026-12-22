@@ -1514,7 +1514,33 @@ var DianaSafe = (function () {
     };
   }
 
-  return { compute: compute };
+  /**
+   * Morning notification (07:00 automation): the same numbers as the black card on Home.
+   * b = bootstrap data {period, budgets, fixed_categories, safe}. Day-to-day = budgets outside the fixed categories;
+   * the per-day amount is capped by Safe to spend, exactly like Home.
+   */
+  function morning(b) {
+    var fixed = b.fixed_categories || [];
+    var rows = (b.budgets || []).filter(function (r) { return r.limit && fixed.indexOf(r.category_id) < 0; });
+    var days = Math.max(1, (b.period && b.period.progress && b.period.progress.remaining) || 1);
+    var sf = b.safe || { safe: 0 };
+    var R = U().formatRpShort;
+    var dayWord = days + ' day' + (days === 1 ? '' : 's') + ' to payday';
+    var safeLine = 'Safe to spend ' + (sf.safe < 0 ? '−' + R(-sf.safe) : R(sf.safe)) + ' · ' + dayWord;
+    if (!rows.length) {
+      return '☀️ Safe to spend ' + (sf.safe < 0 ? '−' + R(-sf.safe) : R(sf.safe)) +
+        (sf.safe > 0 ? ' (about ' + R(Math.floor(sf.safe / days)) + ' a day)' : '') + ' · ' + dayWord;
+    }
+    var limit = 0, used = 0;
+    rows.forEach(function (r) { limit += r.limit; used += r.used || 0; });
+    var left = limit - used;
+    if (left <= 0) return '☀️ Day-to-day budget is used up' + (left < 0 ? ' (' + R(-left) + ' over)' : '') + '. Slow down until payday.\n' + safeLine;
+    if (sf.safe <= 0) return '☀️ Your cash is fully promised: hold off on extras until payday.\n' + safeLine;
+    var perDay = Math.floor(Math.min(left, sf.safe) / days);
+    return '☀️ Today: about ' + R(perDay) + ' to spend.\n' + safeLine;
+  }
+
+  return { compute: compute, morning: morning };
 })();
 
 // ===== core/schema.js =====
@@ -2879,6 +2905,11 @@ var Api = (function () {
     return { data: data };
   }
 
+  /** 07:00 "Diana Pagi" automation: Home's numbers as an iPhone notification (read only). */
+  function morning() {
+    return { data: {}, notify: DianaSafe.morning(bootstrap({}).data) };
+  }
+
   /** 5 kombinasi input manual/Telegram terbanyak (90 hari) untuk template cepat */
   function quickTemplates(sortedTxs, now) {
     var since = DianaUtil.ms(now) - 90 * 86400000;
@@ -3046,7 +3077,7 @@ var Api = (function () {
   function pick(o, keys) { var r = {}; keys.forEach(function (k) { r[k] = o[k]; }); return r; }
 
   return {
-    ping: ping, capture: function (d) { return Capture.capture(d); }, captureQueued: function (d) { return Capture.captureQueued(d); }, bootstrap: bootstrap, txList: txList, txCreate: txCreate,
+    ping: ping, capture: function (d) { return Capture.capture(d); }, captureQueued: function (d) { return Capture.captureQueued(d); }, bootstrap: bootstrap, morning: morning, txList: txList, txCreate: txCreate,
     rawList: rawList, parserTest: parserTest, accountUpsert: accountUpsert, settingsUpdate: settingsUpdate,
     slimTx: slimTx, categoriesById: categoriesById
   };
@@ -3514,6 +3545,7 @@ function doPost(e) {
     // the 21:00 "Diana Review Harian" automation reuses the Diana Capture shortcut (which holds the URL + key):
     // it sends {kind: "digest"} as the capture input
     if (action === 'capture' && data.kind === 'digest') { action = 'digest'; route = ROUTES_.digest; }
+    if (action === 'capture' && data.kind === 'morning') { action = 'morning'; route = ROUTES_.morning; }
     // every request uses the table cache (writes verify each row before changing it); Refresh (fresh:true) bypasses it
     Repo.setTableCache(!data.fresh);
     var result = route.write ? withLock_(function () { return route.fn(data); }, route.onBusy && function () {
@@ -3565,6 +3597,7 @@ var ROUTES_ = {
   'period.reset': { write: true, fn: function (d) { return Plan.periodReset(d); } },
   'health': { fn: function () { return Plan.health(); } },
   'digest': { write: true, fn: function () { return Plan.digest(); } },
+  'morning': { fn: function () { return Api.morning(); } },
   'recon.list': { fn: function () { return Recon.list(); } },
   'recon.submit': { write: true, fn: function (d) { return Recon.submit(d); } },
   'installment.create': { write: true, fn: function (d) { return Recon.installmentCreate(d); } },

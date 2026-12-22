@@ -42,6 +42,7 @@ function doPost(e) {
     // the 21:00 "Diana Review Harian" automation reuses the Diana Capture shortcut (which holds the URL + key):
     // it sends {kind: "digest"} as the capture input
     if (action === 'capture' && data.kind === 'digest') { action = 'digest'; route = ROUTES_.digest; }
+    if (action === 'capture' && data.kind === 'morning') { action = 'morning'; route = ROUTES_.morning; }
     // every request uses the table cache (writes verify each row before changing it); Refresh (fresh:true) bypasses it
     Repo.setTableCache(!data.fresh);
     var result = route.write ? withLock_(function () { return route.fn(data); }, route.onBusy && function () {
@@ -93,6 +94,7 @@ var ROUTES_ = {
   'period.reset': { write: true, fn: function (d) { return Plan.periodReset(d); } },
   'health': { fn: function () { return Plan.health(); } },
   'digest': { write: true, fn: function () { return Plan.digest(); } },
+  'morning': { fn: function () { return Api.morning(); } },
   'recon.list': { fn: function () { return Recon.list(); } },
   'recon.submit': { write: true, fn: function (d) { return Recon.submit(d); } },
   'installment.create': { write: true, fn: function (d) { return Recon.installmentCreate(d); } },

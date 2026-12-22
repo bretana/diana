@@ -82,6 +82,11 @@ var Api = (function () {
     return { data: data };
   }
 
+  /** 07:00 "Diana Pagi" automation: Home's numbers as an iPhone notification (read only). */
+  function morning() {
+    return { data: {}, notify: DianaSafe.morning(bootstrap({}).data) };
+  }
+
   /** 5 kombinasi input manual/Telegram terbanyak (90 hari) untuk template cepat */
   function quickTemplates(sortedTxs, now) {
     var since = DianaUtil.ms(now) - 90 * 86400000;
@@ -249,7 +254,7 @@ var Api = (function () {
   function pick(o, keys) { var r = {}; keys.forEach(function (k) { r[k] = o[k]; }); return r; }
 
   return {
-    ping: ping, capture: function (d) { return Capture.capture(d); }, captureQueued: function (d) { return Capture.captureQueued(d); }, bootstrap: bootstrap, txList: txList, txCreate: txCreate,
+    ping: ping, capture: function (d) { return Capture.capture(d); }, captureQueued: function (d) { return Capture.captureQueued(d); }, bootstrap: bootstrap, morning: morning, txList: txList, txCreate: txCreate,
     rawList: rawList, parserTest: parserTest, accountUpsert: accountUpsert, settingsUpdate: settingsUpdate,
     slimTx: slimTx, categoriesById: categoriesById
   };

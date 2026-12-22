@@ -488,3 +488,15 @@ test('Plans: payments are paid by spending in their category (oldest due first);
   assert.equal(x.fixed, 500000);
   assert.equal(x.safe, 20000000 - 3300000 - 1000000 - 500000);
 });
+
+test('Morning notification: Home numbers, per day capped by Safe to spend', () => {
+  const M = core.DianaSafe.morning;
+  const base = { period: { progress: { remaining: 10 } }, fixed_categories: ['cicilan'],
+    budgets: [{ category_id: 'makan', limit: 3000000, used: 1000000 }, { category_id: 'cicilan', limit: 7000000, used: 0 }] };
+  assert.equal(M(Object.assign({}, base, { safe: { safe: 5000000 } })), '☀️ Today: about Rp200K to spend.\nSafe to spend Rp5M · 10 days to payday');
+  // cash below what the budgets leave: the smaller number wins
+  assert.match(M(Object.assign({}, base, { safe: { safe: 1000000 } })), /about Rp100K to spend/);
+  assert.match(M(Object.assign({}, base, { safe: { safe: -50000 } })), /fully promised[\s\S]*Safe to spend −Rp50,000/);
+  assert.match(M(Object.assign({}, base, { budgets: [{ category_id: 'makan', limit: 100, used: 300 }], safe: { safe: 9 } })), /used up \(Rp200 over\)/);
+  assert.match(M({ period: { progress: { remaining: 1 } }, budgets: [], safe: { safe: 500000 } }), /Safe to spend Rp500K \(about Rp500K a day\) · 1 day to payday/);
+});

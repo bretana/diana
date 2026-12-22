@@ -85,5 +85,31 @@ var DianaSafe = (function () {
     };
   }
 
-  return { compute: compute };
+  /**
+   * Morning notification (07:00 automation): the same numbers as the black card on Home.
+   * b = bootstrap data {period, budgets, fixed_categories, safe}. Day-to-day = budgets outside the fixed categories;
+   * the per-day amount is capped by Safe to spend, exactly like Home.
+   */
+  function morning(b) {
+    var fixed = b.fixed_categories || [];
+    var rows = (b.budgets || []).filter(function (r) { return r.limit && fixed.indexOf(r.category_id) < 0; });
+    var days = Math.max(1, (b.period && b.period.progress && b.period.progress.remaining) || 1);
+    var sf = b.safe || { safe: 0 };
+    var R = U().formatRpShort;
+    var dayWord = days + ' day' + (days === 1 ? '' : 's') + ' to payday';
+    var safeLine = 'Safe to spend ' + (sf.safe < 0 ? '−' + R(-sf.safe) : R(sf.safe)) + ' · ' + dayWord;
+    if (!rows.length) {
+      return '☀️ Safe to spend ' + (sf.safe < 0 ? '−' + R(-sf.safe) : R(sf.safe)) +
+        (sf.safe > 0 ? ' (about ' + R(Math.floor(sf.safe / days)) + ' a day)' : '') + ' · ' + dayWord;
+    }
+    var limit = 0, used = 0;
+    rows.forEach(function (r) { limit += r.limit; used += r.used || 0; });
+    var left = limit - used;
+    if (left <= 0) return '☀️ Day-to-day budget is used up' + (left < 0 ? ' (' + R(-left) + ' over)' : '') + '. Slow down until payday.\n' + safeLine;
+    if (sf.safe <= 0) return '☀️ Your cash is fully promised: hold off on extras until payday.\n' + safeLine;
+    var perDay = Math.floor(Math.min(left, sf.safe) / days);
+    return '☀️ Today: about ' + R(perDay) + ' to spend.\n' + safeLine;
+  }
+
+  return { compute: compute, morning: morning };
 })();
