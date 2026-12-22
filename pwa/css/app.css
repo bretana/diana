@@ -188,7 +188,6 @@ html.syncing .spin-when-syncing svg { animation: spin 0.9s linear infinite; }
 .field > span { display: block; font-size: 13px; font-weight: 500; color: var(--muted); margin: 0 4px 6px; }
 .input { width: 100%; min-height: 48px; padding: 12px 14px; border-radius: var(--radius-sm); border: 1px solid transparent; background: var(--surface); outline: none; font-size: 16px; box-shadow: var(--shadow); appearance: none; }
 select.input { background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 18px) 50%, calc(100% - 13px) 50%; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 34px; }
-.sheet .input { background-color: var(--surface-2); box-shadow: none; }
 .input:focus { border-color: var(--accent); }
 .search { position: relative; }
 .search .input { padding-left: 38px; }
@@ -196,7 +195,7 @@ select.input { background-image: linear-gradient(45deg, transparent 50%, var(--m
 
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { border: 0; background: var(--surface); box-shadow: var(--shadow); border-radius: 999px; min-height: 36px; padding: 7px 14px; font-size: 14px; font-weight: 500; white-space: nowrap; }
-.sheet .chip, .card .chip { background: var(--surface-2); box-shadow: none; }
+.card .chip { background: var(--surface-2); box-shadow: none; }
 .chip[aria-pressed="true"] { background: var(--text) !important; color: var(--bg); }
 .chip .x { margin-left: 6px; opacity: 0.6; }
 .chips.scroll { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 2px 16px 6px; }
@@ -249,18 +248,6 @@ select.input { background-image: linear-gradient(45deg, transparent 50%, var(--m
 .toast { position: fixed; left: 50%; transform: translateX(-50%); top: calc(var(--safe-t) + 10px); background: var(--text); color: var(--bg); padding: 12px 18px; border-radius: 16px; font-size: 15px; font-weight: 500; z-index: 200; max-width: min(92vw, 460px); box-shadow: var(--shadow-lg); white-space: pre-line; animation: toast-in .25s var(--ease); }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, -12px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
-.sheet-back { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.32); z-index: 50; display: flex; align-items: flex-end; animation: back-in .2s ease; }
-@keyframes back-in { from { background: rgba(0, 0, 0, 0); } }
-.sheet { position: relative; background: var(--surface); width: 100%; max-width: 560px; margin: 0 auto; border-radius: 24px 24px 0 0; padding: 22px 18px calc(var(--safe-b) + 18px); max-height: 90vh; overflow-y: auto; animation: sheet-in .28s var(--ease); overscroll-behavior: contain; }
-.sheet-grab { position: sticky; top: -22px; height: 30px; margin: -22px -18px -8px; z-index: 2; touch-action: none; }
-.sheet-grab::before { content: ""; position: absolute; top: 7px; left: 50%; width: 36px; height: 5px; margin-left: -18px; border-radius: 3px; background: var(--surface-3); }
-.sheet-x { position: absolute; top: 12px; right: 12px; z-index: 3; width: 30px; height: 30px; border-radius: 50%; border: 0; background: var(--surface-2); color: var(--muted); font-size: 13px; line-height: 30px; text-align: center; padding: 0; cursor: pointer; }
-.sheet h3 { padding-right: 36px; }
-.sheet-back.closing { background: rgba(0, 0, 0, 0); transition: background .2s ease; }
-@keyframes sheet-in { from { transform: translateY(100%); } to { transform: none; } }
-.sheet h3 { margin: 4px 0 12px; font-size: 20px; letter-spacing: -0.02em; }
-.sheet .list { box-shadow: none; background: var(--surface-2); }
-.sheet .card { box-shadow: none; background: var(--surface-2); }
 
 .kv { display: grid; grid-template-columns: 110px 1fr; gap: 8px 10px; font-size: 14px; }
 .kv dt { color: var(--muted); }
@@ -353,3 +340,17 @@ a.pace { display: block; color: var(--muted); }
 .aside-card .safe-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 4px; }
 .aside-card .label { font-weight: 600; }
 .aside-card .value { font-size: 18px; font-weight: 700; }
+
+/* Detail pages (were bottom sheets): slide in from the right, swipe right / "‹ Back" to return */
+.sheet-back { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.18); animation: back-in .24s ease; }
+@keyframes back-in { from { background: rgba(0, 0, 0, 0); } }
+.sheet-back.closing { background: rgba(0, 0, 0, 0); transition: background .22s ease; }
+.sheet { position: absolute; inset: 0; background: var(--bg); overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; animation: page-in .3s cubic-bezier(.2,.9,.3,1); box-shadow: -8px 0 24px rgba(0, 0, 0, 0.12); }
+@keyframes page-in { from { transform: translateX(100%); } to { transform: none; } }
+.sheet-bar { position: sticky; top: 0; z-index: 3; max-width: 560px; margin: 0 auto; padding: calc(var(--safe-t) + 6px) 12px 4px; background: linear-gradient(var(--bg) 75%, transparent); }
+.sheet-body { max-width: 560px; margin: 0 auto; padding: 0 16px calc(var(--safe-b) + 32px); }
+.sheet h3 { margin: 2px 0 14px; font-size: 28px; font-weight: 700; letter-spacing: -0.025em; }
+/* a lone "Close" button is redundant next to "‹ Back" */
+.sheet-body .btn-row:has(> [data-close]:only-child) { display: none; }
+.sheet-backbtn { border: 0; background: none; cursor: pointer; font-weight: 500; }
+.sheet-backbtn:focus { outline: none; }

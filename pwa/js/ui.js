@@ -45,67 +45,77 @@ export function closeAllSheets() {
 }
 
 /**
- * Bottom sheet. Closes by: tapping the dimmed background, a [data-close] element, Escape,
- * or dragging it down (from the handle, or anywhere once its content is scrolled to the top).
+ * Detail page (replaces the old bottom sheet; owner: sheets felt clumsy). Slides in from the right like an iOS
+ * navigation push. Goes back with: "‹ Back", any [data-close] element, Escape, or a swipe to the right
+ * (from anywhere, as long as the gesture is mostly horizontal and doesn't start on something that scrolls sideways).
+ * API unchanged: sheet(html) → { el, close }; el is the content container.
  */
 export function sheet(html, { onClose } = {}) {
   const back = document.createElement('div');
   back.className = 'sheet-back';
-  back.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="sheet-grab" aria-hidden="true"></div><button class="sheet-x" data-close aria-label="Close">✕</button>${html}</div>`;
-  const el = back.querySelector('.sheet');
+  back.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-bar"><button class="back sheet-backbtn" data-close aria-label="Back">‹ Back</button></div>
+    <div class="sheet-body">${html}</div></div>`;
+  const page = back.querySelector('.sheet');
+  const el = back.querySelector('.sheet-body');
   let closed = false;
   const close = () => {
     if (closed) return;
     closed = true;
     document.removeEventListener('keydown', onKey);
-    el.style.transition = 'transform .22s ease';
-    el.style.transform = 'translateY(100%)';
+    page.style.transition = 'transform .24s cubic-bezier(.3,.7,.4,1)';
+    page.style.transform = 'translateX(100%)';
     back.classList.add('closing');
-    setTimeout(() => { back.remove(); syncScrollLock(); onClose && onClose(); }, 200);
+    setTimeout(() => { back.remove(); syncScrollLock(); onClose && onClose(); }, 230);
   };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey);
-  back.addEventListener('click', (e) => { if (e.target === back || e.target.closest('[data-close]')) close(); });
-  // the dimmed area never scrolls the page behind
-  back.addEventListener('touchmove', (e) => { if (e.target === back) e.preventDefault(); }, { passive: false });
+  back.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) close(); });
 
-  // drag down to dismiss. iOS decides on the FIRST touchmove whether the content scrolls (or bounces);
-  // after that preventDefault is ignored. So a downward move at the top is claimed at once.
-  let startY = 0, lastY = 0, lastT = 0, speed = 0, dy = 0, dragging = false, armed = false;
-  el.addEventListener('touchstart', (e) => {
-    if (e.touches.length !== 1) { armed = false; return; }
-    startY = lastY = e.touches[0].clientY; lastT = Date.now(); dy = 0; speed = 0; dragging = false;
-    armed = !!e.target.closest('.sheet-grab, .sheet-x, h3') || el.scrollTop <= 0;
+  // swipe right to go back. Direction is decided on the first moves: horizontal → we drag the page,
+  // vertical → the page scrolls normally and we stay out of the way for the rest of that touch.
+  let x0 = 0, y0 = 0, lastX = 0, lastT = 0, speed = 0, dx = 0, mode = null;
+  const scrollsSideways = (t) => {
+    for (let n = t; n && n !== page; n = n.parentElement) {
+      if (n.scrollWidth > n.clientWidth + 2 && /(auto|scroll)/.test(getComputedStyle(n).overflowX)) return true;
+      if (n.matches?.('input[type=range]')) return true;
+    }
+    return false;
+  };
+  page.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) { mode = 'off'; return; }
+    const t = e.touches[0];
+    x0 = lastX = t.clientX; y0 = t.clientY; lastT = Date.now(); dx = 0; speed = 0;
+    // from the left edge always; elsewhere unless the finger is on a sideways scroller (chips)
+    mode = t.clientX < 30 || !scrollsSideways(e.target) ? null : 'off';
   }, { passive: true });
-  el.addEventListener('touchmove', (e) => {
-    if (!armed) return;
-    const y = e.touches[0].clientY, d = y - startY;
-    if (!dragging) {
-      if (d > 0 && (el.scrollTop <= 0 || e.target.closest('.sheet-grab, h3'))) {
-        dragging = true;
-        el.style.transition = 'none';
-        document.activeElement?.blur?.(); // the keyboard would fight the drag
-      } else if (d < 0) { armed = false; return; } // scrolling the content up: leave it to iOS
-      else return;
+  page.addEventListener('touchmove', (e) => {
+    if (mode === 'off') return;
+    const t = e.touches[0], mx = t.clientX - x0, my = t.clientY - y0;
+    if (mode === null) {
+      if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+      mode = mx > 0 && Math.abs(mx) > Math.abs(my) * 1.2 ? 'drag' : 'off';
+      if (mode !== 'drag') return;
+      page.style.transition = 'none';
+      document.activeElement?.blur?.();
     }
     if (e.cancelable) e.preventDefault();
     const now = Date.now();
-    speed = (y - lastY) / Math.max(1, now - lastT); lastY = y; lastT = now;
-    dy = Math.max(0, d);
-    el.style.transform = `translateY(${dy}px)`;
-    back.style.background = `rgba(0,0,0,${0.32 * Math.max(0, 1 - dy / el.offsetHeight)})`;
+    speed = (t.clientX - lastX) / Math.max(1, now - lastT); lastX = t.clientX; lastT = now;
+    dx = Math.max(0, mx);
+    page.style.transform = `translateX(${dx}px)`;
+    back.style.background = `rgba(0,0,0,${0.18 * Math.max(0, 1 - dx / page.offsetWidth)})`;
   }, { passive: false });
   const end = () => {
-    armed = false;
-    if (!dragging) return;
-    dragging = false;
-    if (dy > Math.min(120, el.offsetHeight * 0.25) || (speed > 0.45 && dy > 20)) { close(); return; }
-    el.style.transition = 'transform .22s cubic-bezier(.2,.9,.3,1)';
-    el.style.transform = '';
+    const was = mode; mode = null;
+    if (was !== 'drag') return;
+    if (dx > page.offsetWidth * 0.33 || (speed > 0.4 && dx > 30)) { close(); return; }
+    page.style.transition = 'transform .22s cubic-bezier(.2,.9,.3,1)';
+    page.style.transform = '';
     back.style.background = '';
   };
-  el.addEventListener('touchend', end);
-  el.addEventListener('touchcancel', end);
+  page.addEventListener('touchend', end);
+  page.addEventListener('touchcancel', end);
 
   document.body.appendChild(back);
   syncScrollLock();
