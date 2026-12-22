@@ -108,14 +108,19 @@ export async function render(el, ctx, route) {
       });
       setTimeout(() => input.focus(), 250);
     };
+    let busy = false;
     const submit = async (actual, resolution) => {
+      if (busy) return; // a slow answer must not save the check two or three times
+      busy = true;
+      box.querySelectorAll('button').forEach((x) => { x.disabled = true; });
       try {
         const res = await call('recon.submit', { account_id: a.id, actual_balance: actual, resolution });
         if (res.needs_resolution) { step2(actual, res); return; }
         finished = true; s.close();
         toast(res.status === 'open' ? `${a.name}: left open` : `${a.name} ✓ matches`);
         onDone(true);
-      } catch (e) { toast(errorText(e)); }
+      } catch (e) { toast(errorText(e)); box.querySelectorAll('button').forEach((x) => { x.disabled = false; }); }
+      finally { busy = false; }
     };
     const step2 = (actual, res) => {
       const less = (debt ? res.diff < 0 : res.diff < 0);
