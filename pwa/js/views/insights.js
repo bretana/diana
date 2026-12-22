@@ -11,7 +11,8 @@ export async function render(el, ctx, route) {
   if (!ctx.boot) { try { await ctx.refresh(false); } catch { /* shown below */ } }
   el.innerHTML = `<h1 class="page-title">Insights</h1>${skeletonBlock(150)}<div style="height:28px"></div>${skeletonList(5)}`;
   let data = null;
-  let periodId = '';
+  // the chosen period lives in the address (#/insights/P2026-11), like Budget, so it survives a refresh
+  let periodId = (route.params && route.params[0]) || '';
   const query = () => (periodId ? { period_id: periodId } : {});
 
   async function load() {
@@ -31,7 +32,7 @@ export async function render(el, ctx, route) {
       <h1 class="page-title">Insights</h1>
       ${x.previous || !isCurrent ? `<div class="seg">
         <button data-p="" aria-pressed="${isCurrent}">This period</button>
-        <button data-p="${esc(isCurrent ? x.previous.id : x.current_id)}" aria-pressed="${!isCurrent}">${isCurrent ? 'Last period' : 'This period'}</button>
+        <button data-p="${esc(isCurrent ? x.previous.id : x.period.id)}" aria-pressed="${!isCurrent}">Last period</button>
       </div>` : ''}
       ${summary(x)}
       ${pace(x)}
@@ -44,7 +45,10 @@ export async function render(el, ctx, route) {
       ${fees(x)}
       ${large(x, cats)}
       <p class="help" style="text-align:center;margin-top:22px">Spending counts the same way as Budget: purchases, fees and instalment charges, minus refunds. Transfers between your own accounts are left out.</p>`;
-    $$('.seg button', el).forEach((b) => b.addEventListener('click', () => { periodId = b.dataset.p; load(); }));
+    $$('.seg button', el).forEach((b) => b.addEventListener('click', () => {
+      const p = b.dataset.p && b.dataset.p !== x.current_id ? b.dataset.p : '';
+      location.hash = p ? `#/insights/${p}` : '#/insights';
+    }));
   }
 
   load();
