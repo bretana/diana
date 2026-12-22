@@ -113,6 +113,9 @@ dan tidak ada notifikasi yang muncul).
 | Nama | Trigger | Aksi |
 |---|---|---|
 | Diana Review Harian | **Time of Day** 21:00, Daily, Run Immediately | **Dictionary** {`kind` · Text · `digest`} → **Run Shortcut** Diana Capture, Input: *Dictionary* |
+| Diana Pagi | **Time of Day** 07:00, Daily, Run Immediately | **Dictionary** {`kind` · Text · `morning`} → **Run Shortcut** Diana Capture, Input: *Dictionary* |
+
+Diana Pagi mengirim notifikasi berisi angka harian dari Home (sisa per hari + Safe to spend); tidak menulis apa pun ke Sheet.
 
 Diana Capture sudah memegang URL + API key dan menampilkan balasan `notify` sebagai notifikasi, jadi
 automation ini tidak perlu key sendiri. Ringkasan mingguan ikut otomatis di digest pada `reconcile_day`
