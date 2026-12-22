@@ -129,7 +129,9 @@ html.syncing .spin-when-syncing svg { animation: spin 0.9s linear infinite; }
 
 /* three small numbers in one card */
 .trio { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); margin-top: 12px; }
-.trio > div { padding: 14px 14px 12px; }
+.trio > div, .trio > a { padding: 14px 14px 12px; }
+.trio-link { display: block; color: inherit; }
+.trio > a + div, .trio > div + a { border-left: 1px solid var(--line); }
 .trio > div + div { border-left: 1px solid var(--line); }
 .trio .label { font-size: 12px; color: var(--muted); font-weight: 500; }
 .trio .value { font-size: 17px; font-weight: 700; margin-top: 2px; letter-spacing: -0.02em; }

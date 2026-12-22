@@ -1,6 +1,6 @@
 import { bar } from './budget.js';
 import { rp, rpShort, esc, relTime } from '../format.js';
-import { errorText } from '../api.js';
+import { call, errorText } from '../api.js';
 import { cacheGet } from '../store.js';
 import { txRow, txDetail, catMap, skeletonBlock, skeletonList, toast, sheet, $ } from '../ui.js';
 import { pending, flush } from '../outbox.js';
@@ -28,6 +28,7 @@ export async function render(el, ctx, route) {
     }));
     $('#refreshBtn', el)?.addEventListener('click', () => load(true));
     $('#safeBtn', el)?.addEventListener('click', (e) => { e.preventDefault(); safeSheet(b); });
+    $('#spentBtn', el)?.addEventListener('click', (e) => { e.preventDefault(); spentPage(b); });
   };
 
   const load = async (fresh) => {
@@ -122,6 +123,47 @@ function asideCard(b, cats) {
   </a>`;
 }
 
+/** Home → "Spent": where this period's money went, by category; a category opens its transactions. */
+function spentPage(b) {
+  const cats = catMap(b);
+  const s = b.summary;
+  const rows = s.spent_by_category || s.top_categories || [];
+  const total = rows.reduce((n, r) => n + r.amount, 0) || 1;
+  const max = Math.max(1, ...rows.map((r) => r.amount));
+  const pg = sheet(`<h3>Spent</h3>
+    <p class="small muted" style="margin-top:-6px">${esc(b.period.label)} · ${rows.length} categor${rows.length === 1 ? 'y' : 'ies'}</p>
+    <div class="safe-total num" style="margin:6px 0 16px">${rp(s.out)}</div>
+    ${rows.length ? `<div class="list">${rows.map((r) => {
+      const c = cats[r.category_id] || { icon: '•', name: r.category_id };
+      const pct = Math.round((r.amount / total) * 100);
+      return `<button class="row" data-cat="${esc(r.category_id)}"><span class="ic">${esc(c.icon)}</span><span class="main">
+        <div class="t1" style="display:flex;justify-content:space-between;gap:8px"><span>${esc(c.name)}</span><span class="num">${rp(r.amount)}</span></div>
+        <div class="bar"><i style="width:${Math.round((r.amount / max) * 100)}%"></i></div>
+        <div class="t2">${pct}% of spending</div></span><span class="muted">›</span></button>`;
+    }).join('')}</div>` : '<div class="card empty">Nothing spent yet this period.</div>'}
+    <p class="help">Spending and fees, minus refunds, this period. Transfers between your own accounts and card bill payments are not spending.</p>`);
+  pg.el.querySelectorAll('[data-cat]').forEach((x) => x.addEventListener('click', () => categoryPage(b, x.dataset.cat, rows.find((r) => r.category_id === x.dataset.cat))));
+}
+
+async function categoryPage(b, catId, r) {
+  const c = catMap(b)[catId] || { icon: '•', name: catId };
+  const pg = sheet(`<h3>${esc(c.icon)} ${esc(c.name)}</h3>
+    <p class="small muted" style="margin-top:-6px">${esc(b.period.label)} · ${rp(r ? r.amount : 0)} spent</p>
+    <div id="catTx" style="margin-top:12px">${skeletonList(4)}</div>`);
+  const box = pg.el.querySelector('#catTx');
+  try {
+    const res = await call('tx.list', { period_id: b.period.id, category_id: catId, limit: 300 });
+    const counted = (res.items || []).filter((t) => t.status !== 'pending' && t.status !== 'void' &&
+      ((t.direction === 'out' && (t.type === 'expense' || t.type === 'fee')) || (t.direction === 'in' && (t.type === 'refund' || t.type === 'reimbursement'))));
+    box.innerHTML = counted.length ? `<div class="list">${counted.map((t) => txRow(t, b)).join('')}</div>`
+      : '<div class="empty" style="padding:18px 0">No transactions.</div>';
+    box.querySelectorAll('[data-tx]').forEach((x) => x.addEventListener('click', () => {
+      const t = counted.find((y) => y.id === x.dataset.tx);
+      if (t) txDetail(t, b);
+    }));
+  } catch (e) { box.innerHTML = `<div class="empty">${esc(errorText(e))}</div>`; }
+}
+
 function safeSheet(b) {
   const x = b.safe;
   const line = (name, amount, sign = '') => `<div class="row"><span class="main"><div class="t1">${esc(name)}</div></span>
@@ -213,7 +255,7 @@ function view(b, error, queued) {
   ${asideCard(b, cats)}
   ${notices(b, queued)}
   <div class="trio">
-    <div><div class="label">Spent</div><div class="value num">${rpShort(s.out)}</div></div>
+    <a href="#" id="spentBtn" class="trio-link"><div class="label">Spent ›</div><div class="value num">${rpShort(s.out)}</div></a>
     <div><div class="label">Income</div><div class="value num" style="color:var(--in)">${rpShort(s.in)}</div></div>
     ${s.in ? `<div><div class="label">${s.net >= 0 ? 'Saved' : 'Short'}</div><div class="value num" ${s.net < 0 ? 'style="color:var(--danger)"' : ''}>${rpShort(Math.abs(s.net))}</div></div>`
       : `<div><div class="label">Today</div><div class="value num">${rpShort(s.today_out)}</div></div>`}

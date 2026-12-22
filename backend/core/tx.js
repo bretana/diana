@@ -88,8 +88,9 @@ var DianaTx = (function () {
     s.top_categories = Object.keys(s.by_category)
       .map(function (k) { return { category_id: k, amount: s.by_category[k] }; })
       .filter(function (x) { return x.amount > 0; })
-      .sort(function (a, b) { return b.amount - a.amount; })
-      .slice(0, 5);
+      .sort(function (a, b) { return b.amount - a.amount; });
+    s.spent_by_category = s.top_categories.slice(); // every category with spending (Home → tap "Spent")
+    s.top_categories = s.top_categories.slice(0, 5);
     delete s.by_category;
     return s;
   }
