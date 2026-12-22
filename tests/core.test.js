@@ -357,3 +357,53 @@ test('Phase 3 acceptance: Rp3M in 3 months = Rp1M per period for 3 periods; inte
   assert.throws(() => DianaRecon.installmentPlan({ id: 'x', parent, months: 3, total_payable: 100, first_period_id: 'P2026-12' }));
   assert.equal(DianaRecon.addMonths('P2026-12-03', 2), 'P2027-02');
 });
+
+// ---------------------------------------------------------------- Phase 4
+const { DianaInsights } = core;
+const tx4 = (o) => Object.assign({ status: 'confirmed', direction: 'out', type: 'expense', account_id: 'bca', category_id: 'makan', merchant_raw: '', merchant_norm: '' }, o, o.merchant_raw ? { merchant_norm: DianaUtil.normalizeMerchant(o.merchant_raw) } : {});
+
+test('Phase 4: projection = spent + daily average × days left; one-offs stay out of the average', () => {
+  const now = '2026-12-04T20:00:00+07:00';
+  const p = DianaPeriod.fallbackFor(now, 25); // 25 Nov – 24 Dec, 30 days, today is day 10
+  p.progress = DianaPeriod.progress(p, now);
+  assert.equal(p.progress.day, 10);
+  const txs = [];
+  for (let d = 0; d < 10; d++) txs.push(tx4({ id: 'a' + d, amount: 50000, occurred_at: new Date(Date.parse('2026-11-25T12:00:00+07:00') + d * 86400000).toISOString(), period_id: p.id }));
+  txs.push(tx4({ id: 'big', amount: 2000000, is_large_oneoff: true, exclude_from_avg: true, occurred_at: '2026-11-30T10:00:00+07:00', period_id: p.id, merchant_raw: 'Laptop' }));
+  txs.push(tx4({ id: 'small', amount: 12000, occurred_at: '2026-12-01T09:00:00+07:00', period_id: p.id, merchant_raw: 'Kopi' }));
+  txs.push(tx4({ id: 'sal', direction: 'in', type: 'income', category_id: 'gaji', amount: 10000000, occurred_at: '2026-11-25T08:00:00+07:00', period_id: p.id }));
+  txs.push(tx4({ id: 'void', amount: 999999, status: 'void', occurred_at: '2026-11-26T08:00:00+07:00', period_id: p.id }));
+  const x = plain(DianaInsights.compute({ txs, charges: [], cats: {}, period: p, previous: DianaPeriod.previous(p, 25), isCurrent: true, now, budgetLimits: { makan: 3000000 }, settings }));
+  assert.equal(x.totals.out, 500000 + 2000000 + 12000);
+  assert.equal(x.totals.in, 10000000);
+  assert.equal(x.totals.ratio, 25);
+  assert.equal(x.daily.average, Math.round(512000 / 10));
+  assert.equal(x.daily.remaining, 20);
+  assert.equal(x.daily.projection, 2512000 + Math.round(512000 / 10) * 20);
+  assert.deepEqual(x.large.map(l => l.id), ['big']);
+  assert.equal(x.small.count, 1); // only the Rp12,000 coffee is under Rp30,000
+  assert.equal(x.top_merchants.length, 2); // 'Food' (category name for empty merchants) and Kopi; the laptop is a one-off
+  assert.equal(x.week.weekday_days + x.week.weekend_days, 10);
+  assert.equal(x.daily.budget_total, 3000000);
+  assert.equal(x.daily.budget_projection, 2512000 + Math.round(512000 / 10) * 20); // every row here is Food
+  assert.ok(/end the period near/.test(DianaInsights.projectionLine(x)));
+});
+
+test('Phase 4: subscriptions = same merchant, amount ±5%, about monthly, at least twice', () => {
+  const now = '2026-12-22T21:00:00+07:00';
+  const txs = [
+    tx4({ id: 'n1', amount: 186000, merchant_raw: 'NETFLIX', occurred_at: '2026-10-25T03:00:00+07:00' }),
+    tx4({ id: 'n2', amount: 186000, merchant_raw: 'NETFLIX', occurred_at: '2026-11-25T03:00:00+07:00' }),
+    tx4({ id: 's1', amount: 54990, merchant_raw: 'SPOTIFY', occurred_at: '2026-11-20T03:00:00+07:00' }),
+    tx4({ id: 'c1', amount: 25000, merchant_raw: 'KOPI', occurred_at: '2026-11-10T09:00:00+07:00' }),
+    tx4({ id: 'c2', amount: 25000, merchant_raw: 'KOPI', occurred_at: '2026-11-24T09:00:00+07:00' }),
+    tx4({ id: 'c3', amount: 25000, merchant_raw: 'KOPI', occurred_at: '2026-12-10T09:00:00+07:00' }),
+    tx4({ id: 'p1', amount: 50000, merchant_raw: 'Payment', occurred_at: '2026-11-01T09:00:00+07:00' }),
+    tx4({ id: 'p2', amount: 50000, merchant_raw: 'Payment', occurred_at: '2026-12-01T09:00:00+07:00' })
+  ];
+  const subs = plain(DianaInsights.subscriptions(txs, now, settings, {}));
+  assert.deepEqual(subs.map(s => s.merchant), ['NETFLIX']); // Spotify once, coffee twice a month, generic BCA "Payment" ignored
+  assert.equal(subs[0].every_days, 31);
+  assert.equal(subs[0].days_until, 3); // 25 Dec
+  assert.equal(DianaInsights.subscriptionReminders(subs, 3)[0], '🔁 NETFLIX Rp186,000 is due in 3 days (25 Dec).');
+});

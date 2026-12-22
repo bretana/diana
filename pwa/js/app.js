@@ -16,12 +16,14 @@ import * as health from './views/health.js';
 import * as review from './views/review.js';
 import * as parser from './views/parser.js';
 import * as rules from './views/rules.js';
+import * as insights from './views/insights.js';
+import { flush, pendingCount } from './outbox.js';
 
 const ROUTES = {
   home: home, tx: txlist, add: add, raw: raw, more: more, accounts: accounts, setup: setup,
-  review: review, budget: budget, health: health, parser: parser, rules: rules
+  review: review, budget: budget, health: health, parser: parser, rules: rules, insights: insights
 };
-const TABS = { home: 'home', tx: 'tx', review: 'review', budget: 'budget', more: 'more', raw: 'more', accounts: 'more', health: 'more', parser: 'more', rules: 'more' };
+const TABS = { home: 'home', tx: 'tx', review: 'review', budget: 'budget', more: 'more', raw: 'more', accounts: 'more', health: 'more', parser: 'more', rules: 'more', insights: 'home' };
 
 const state = {
   boot: null,
@@ -180,7 +182,22 @@ async function start() {
     await showLock();
   }
   render();
+  syncOutbox();
 }
+
+// offline entries: send them when the phone is back online, when the app comes to the front, and at start
+async function syncOutbox() {
+  if (!setupDone() || state.locked) return;
+  const r = await flush().catch(() => null);
+  if (!r) return;
+  if (r.sent) {
+    toast(`✓ ${r.sent} offline entr${r.sent === 1 ? 'y' : 'ies'} synced`);
+    window.dispatchEvent(new CustomEvent('diana:changed'));
+  }
+  r.dropped.forEach((d) => toast(`Couldn't save ${d.data.merchant || 'an offline entry'}: ${errorText({ code: d.error })}`, 4500));
+}
+window.addEventListener('online', syncOutbox);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && pendingCount()) setTimeout(syncOutbox, 800); });
 
 window.addEventListener('diana:toast', (e) => toast(e.detail));
 // an edit happened (detail sheet, review, parser lab): refresh data, then redraw the screen (Review keeps its own state)

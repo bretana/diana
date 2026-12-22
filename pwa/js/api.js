@@ -31,6 +31,7 @@ const MESSAGES = {
 export const errorText = (e) => MESSAGES[e?.code] || e?.code || String(e);
 
 const isRead = (a) => a === 'ping' || a === 'bootstrap' || a === 'health' || /\.(list|get|test)$/.test(a);
+const SLOW_READS = { 'export.csv': 25000, 'insights.get': 15000 }; // these read every transaction
 
 /** POST text/plain (tanpa CORS preflight), body JSON {key, action, data}. */
 export async function call(action, data = {}, opts = {}) {
@@ -39,7 +40,7 @@ export async function call(action, data = {}, opts = {}) {
   const ctrl = new AbortController();
   // reads give up after 10 s (cached data stays on screen); writes get 20 s so a slow save isn't reported
   // as failed while the server is still finishing it (a retry would then save it twice)
-  const timer = setTimeout(() => ctrl.abort(), opts.timeout || (isRead(action) ? 10000 : 20000));
+  const timer = setTimeout(() => ctrl.abort(), opts.timeout || SLOW_READS[action] || (isRead(action) ? 10000 : 20000));
   let res;
   try {
     res = await fetch(cfg.url, {

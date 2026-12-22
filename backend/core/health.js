@@ -58,6 +58,7 @@ var DianaHealth = (function () {
         (w.top && w.top.length ? '. Top: ' + w.top.map(function (x) { return x.name + ' ' + U().formatRpShort(x.amount); }).join(', ') : '') + '.');
       (parts.budgetsHot || []).forEach(function (b) { lines.push(b); });
     }
+    (parts.extra || []).forEach(function (x) { if (x) lines.push(x); });
     if (parts.reconDue) lines.push('⚖️ Weekly balance check: ' + parts.reconDue + ' account' + (parts.reconDue === 1 ? '' : 's') + ' to check (Accounts → Check balances, about 3 minutes).');
     return lines.length ? lines.join('\n') : null;
   }

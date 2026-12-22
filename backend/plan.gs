@@ -159,7 +159,21 @@ var Plan = (function () {
     }
 
     var reconDue = weekly ? Recon.dueCount(now) : 0;
-    var text = DianaHealth.digest({ alerts: alertTexts, review: review, failed24: failed24, health: healthApps(now), weekly: weekly, budgetsHot: hot, reconDue: reconDue }, settings);
+
+    // Phase 4: period summary on the first day of a new period, projection on the weekly day, subscription reminders daily
+    var extra = [];
+    var curInsights = Insights.build(cur.id, now);
+    if (weekly) {
+      var proj = DianaInsights.projectionLine(curInsights);
+      if (proj) extra.push(proj);
+    }
+    if (cur.progress && cur.progress.day === 1) {
+      var closed = DianaPeriod.previousOf(Repo.all('Periods'), cur, settings);
+      extra.push(DianaInsights.periodSummary(Insights.build(closed.id, now)));
+    }
+    DianaInsights.subscriptionReminders(curInsights.subscriptions, 3).forEach(function (l) { extra.push(l); });
+
+    var text = DianaHealth.digest({ alerts: alertTexts, review: review, failed24: failed24, health: healthApps(now), weekly: weekly, budgetsHot: hot, reconDue: reconDue, extra: extra }, settings);
     return { data: { lines: text ? text.split('\n').length : 0 }, notify: text };
   }
 

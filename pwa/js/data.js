@@ -65,7 +65,8 @@ export function prefetch(boot) {
   if (!boot) return;
   const jobs = [
     ['budget.list', {}],
-    ['tx.list', txQuery({ period_id: boot.period.id })]
+    ['tx.list', txQuery({ period_id: boot.period.id })],
+    ['insights.get', {}]
   ];
   if (boot.summary?.needs_review) jobs.push(['review.list', {}]);
   for (const [a, d] of jobs) {

@@ -105,6 +105,12 @@ var Api = (function () {
 
   /** Input manual (PWA) atau Telegram */
   function txCreate(d, source) {
+    // an entry saved offline is re-sent until the app sees the answer: the same client_ref is saved once
+    var ref = text(d.client_ref).trim().slice(0, 64);
+    if (ref) {
+      var seen = Repo.findBy('Transactions', 'client_ref', ref);
+      if (seen) return { data: slimTx(seen), notify: null };
+    }
     var settings = Repo.settings();
     var amount = typeof d.amount === 'number' ? d.amount : DianaUtil.parseAmountText(d.amount);
     if (!amount || Math.round(amount) !== amount || amount <= 0) throw Repo.userError('invalid_amount');
@@ -135,6 +141,7 @@ var Api = (function () {
       category_source: cat.category_source, confidence: cat.confidence,
       source: source, note: text(d.note).trim().slice(0, 300)
     }, settings);
+    if (ref) tx.client_ref = ref;
     Svc.insertTx(tx, source === 'telegram' ? 'telegram' : 'user');
     return { data: slimTx(tx), notify: Svc.budgetCheckTxs([tx], source === 'telegram' ? 'notify' : 'app') };
   }

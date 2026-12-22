@@ -48,7 +48,8 @@ export function accMap(boot) {
 const STATUS_TAG = {
   needs_review: '<span class="tag warn">review</span>',
   pending: '<span class="tag">pending</span>',
-  possible_duplicate: '<span class="tag warn">duplicate?</span>'
+  possible_duplicate: '<span class="tag warn">duplicate?</span>',
+  unsynced: '<span class="tag warn">not synced</span>'
 };
 
 export function amountClass(t) {

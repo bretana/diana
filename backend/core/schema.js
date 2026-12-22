@@ -20,7 +20,8 @@ var DianaSchema = (function () {
       ['account_id', 'str'], ['direction', 'str'], ['type', 'str'], ['amount', 'int'], ['merchant_raw', 'str'],
       ['merchant_norm', 'str'], ['category_id', 'str'], ['category_source', 'str'], ['confidence', 'float'],
       ['status', 'str'], ['source', 'str'], ['raw_ids', 'str'], ['linked_id', 'str'], ['split_parent_id', 'str'],
-      ['installment_plan_id', 'str'], ['is_large_oneoff', 'bool'], ['exclude_from_avg', 'bool'], ['note', 'str']
+      ['installment_plan_id', 'str'], ['is_large_oneoff', 'bool'], ['exclude_from_avg', 'bool'], ['note', 'str'],
+      ['client_ref', 'str']
     ],
     Categories: [
       ['id', 'str'], ['name', 'str'], ['kind', 'str'], ['icon', 'str'], ['order', 'int'], ['active', 'bool']
@@ -139,6 +140,8 @@ var DianaSchema = (function () {
     payday_fallback_day: '25',
     alert_thresholds: '80,100',
     large_oneoff_threshold: '1000000',
+    small_spend_threshold: '30000',
+    subscription_ignore: 'PAYMENT,SHOPPING,PEMBAYARAN,BELANJA,TRANSFER,TOP UP',
     hangout_threshold: '300000',
     dedupe_window_sec: '180',
     transfer_pair_window_sec: '600',

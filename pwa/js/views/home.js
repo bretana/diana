@@ -2,7 +2,8 @@ import { bar } from './budget.js';
 import { rp, rpShort, esc, relTime } from '../format.js';
 import { errorText } from '../api.js';
 import { cacheGet } from '../store.js';
-import { txRow, txDetail, catMap, skeletonBlock, skeletonList, $ } from '../ui.js';
+import { txRow, txDetail, catMap, skeletonBlock, skeletonList, toast, $ } from '../ui.js';
+import { pending, flush } from '../outbox.js';
 
 const REFRESH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>';
 
@@ -12,9 +13,15 @@ const REFRESH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
  */
 export async function render(el, ctx, route) {
   let error = null;
+  let queued = await pending();
   const paint = (b) => {
     if (!route.isCurrent() || !b) return;
-    el.innerHTML = view(b, error);
+    el.innerHTML = view(b, error, queued);
+    $('#syncNow', el)?.addEventListener('click', async (e) => {
+      e.preventDefault();
+      const r = await flush();
+      if (!r.sent && !r.dropped.length) toast('Still offline. Diana will try again.');
+    });
     el.querySelectorAll('[data-tx]').forEach((btn) => btn.addEventListener('click', () => {
       const t = b.recent.find((x) => x.id === btn.dataset.tx);
       if (t) txDetail(t, b);
@@ -41,6 +48,8 @@ export async function render(el, ctx, route) {
     const cached = await cacheGet('bootstrap');
     if (cached) ctx.setBoot(cached);
   }
+  const onOutbox = async () => { queued = await pending(); if (route.isCurrent() && ctx.boot) paint(ctx.boot); else window.removeEventListener('diana:outbox', onOutbox); };
+  window.addEventListener('diana:outbox', onOutbox);
   if (ctx.boot) paint(ctx.boot);
   else el.innerHTML = `${skeletonBlock(190)}<div style="height:12px"></div>${skeletonBlock(70)}<div style="height:28px"></div>${skeletonList(4)}`;
   load(false);
@@ -73,9 +82,10 @@ function heroCard(b) {
   </div>`;
 }
 
-function notices(b) {
+function notices(b, queued) {
   const s = b.summary;
   const out = [];
+  if (queued.length) out.push(`<a class="notice warn" href="#" id="syncNow"><span class="dot"></span>${queued.length} entr${queued.length === 1 ? 'y' : 'ies'} saved offline, not synced yet<span class="go">↻</span></a>`);
   if (s.needs_review) out.push(`<a class="notice" href="#/review"><span class="dot"></span>${s.needs_review} transaction${s.needs_review === 1 ? '' : 's'} to review<span class="go">›</span></a>`);
   if (b.counts.raw_failed_7d) out.push(`<a class="notice danger" href="#/raw/failed"><span class="dot"></span>${b.counts.raw_failed_7d} notification${b.counts.raw_failed_7d === 1 ? '' : 's'} couldn't be read<span class="go">›</span></a>`);
   // weekly balance check (PRD 10): on Sundays, or when a checked account hasn't been checked for a week
@@ -113,11 +123,16 @@ function topCategories(b, cats) {
   }).join('')}</div>`;
 }
 
-function view(b, error) {
+function view(b, error, queued) {
   const s = b.summary;
   const p = b.period;
   const cats = catMap(b);
-  const recent = b.recent.slice(0, 6);
+  const waiting = queued.map((q) => ({
+    id: q.data.client_ref, occurred_at: q.data.occurred_at, account_id: q.data.account_id, direction: q.data.direction,
+    type: q.data.direction === 'in' ? 'income' : 'expense', amount: q.data.amount, merchant_raw: q.data.merchant,
+    category_id: q.data.category_id, status: 'unsynced'
+  })).reverse();
+  const recent = waiting.concat(b.recent).slice(0, Math.max(6, waiting.length));
   return `
   <div class="topbar">
     <span class="period-chip"><b>${esc(p.label)}</b> · day ${p.progress.day} of ${p.days}</span>
@@ -125,14 +140,14 @@ function view(b, error) {
   </div>
   ${error ? `<div class="banner danger" style="margin-top:10px">⚠️ ${esc(error)} · showing data from ${esc(relTime(b.now))}</div>` : ''}
   <div style="margin-top:12px">${heroCard(b)}</div>
-  ${notices(b)}
+  ${notices(b, queued)}
   <div class="trio">
     <div><div class="label">Spent</div><div class="value num">${rpShort(s.out)}</div></div>
     <div><div class="label">Income</div><div class="value num" style="color:var(--in)">${rpShort(s.in)}</div></div>
     ${s.in ? `<div><div class="label">${s.net >= 0 ? 'Saved' : 'Short'}</div><div class="value num" ${s.net < 0 ? 'style="color:var(--danger)"' : ''}>${rpShort(Math.abs(s.net))}</div></div>`
       : `<div><div class="label">Today</div><div class="value num">${rpShort(s.today_out)}</div></div>`}
   </div>
-  <p class="pace">At this pace you'll spend about <b>${rpShort(s.projection)}</b> by the end of the period.</p>
+  <a class="pace" href="#/insights">At this pace you'll spend about <b>${rpShort(s.projection)}</b> by the end of the period. <span class="link">Insights ›</span></a>
   ${budgetsSection(b, cats)}
   ${topCategories(b, cats)}
   <h2 class="section">Recent ${recent.length ? '<a href="#/tx">See all</a>' : ''}</h2>

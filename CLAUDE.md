@@ -111,6 +111,17 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   interest = extra `installment_parent` tx on the debt account + charges in Bank Fees, spread monthly (owner's
   choice). Owner uses Kredivo and the BCA credit card: their parser templates need REAL texts from the Raw Inbox.
   Sunday digest + Home notice remind the weekly check. Waiting for the owner's acceptance.
+- **Phase 4 (insights & extras) built (2026-12-22, Web App Version 14)**, owner asked for it before accepting Phase 3 on the
+  iPhone. `core/insights.js` + `insights.gs`: Insights screen (`insights.get`, Home "Insights ›" link + More) with all 11
+  PRD §12 items; "spent" = budget rules; chart/average without exclude_from_avg rows; projection vs budget uses only
+  budgeted categories. Subscriptions: same merchant, amount ±5%, 25–35 days apart, ≥ 2 times, last ≤ 40 days ago, next =
+  same day next month; generic merchants in Settings `subscription_ignore` (BCA "Payment"/"Shopping" …). Digest: 🔁 reminder
+  3 days before, 📈 projection on reconcile day, 🗓️ period summary on day 1 of a new period. `export.csv` (More → Export
+  CSV, share sheet / Files; formula cells neutralised). Offline queue `pwa/js/outbox.js`: tx.create that fails with
+  network/timeout/busy is kept in IndexedDB, shown "not synced" on Home, re-sent on online/foreground/start; server dedupes
+  by `client_ref` (new Transactions column, appended automatically). SW v13. Not built: Web Push (needs ES256/ECDH
+  encryption that Apps Script can't do for free; Shortcut notifications already cover it) and the 18-month archive
+  (not needed until mid-2028).
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's

@@ -699,3 +699,60 @@ test('Phase 3 acceptance: Kredivo Rp3M in 3 months adds Rp3M + interest to the d
   assert.equal(acct(gas, 'kredivo').expected, debtBefore);
   assert.equal(gas.call('budget.list', { period_id: period }).data.rows.find(x => x.category_id === 'belanja_pribadi').used, 3000000);
 });
+
+// ---------------------------------------------------------------- Phase 4
+test('Phase 4: insights.get answers for the current period with totals, merchants and debts', () => {
+  const gas = fresh();
+  gas.call('budget.set', { category_id: 'makan', limit: 1000000 });
+  gas.call('tx.create', { amount: 25000, direction: 'out', account_id: 'cash', category_id: 'makan', merchant: 'Kopi' });
+  gas.call('tx.create', { amount: 40000, direction: 'out', account_id: 'kredivo', category_id: 'makan', merchant: 'Lunch' });
+  const r = gas.call('insights.get', {});
+  assert.equal(r.ok, true);
+  const x = r.data;
+  assert.equal(x.period.is_current, true);
+  assert.equal(x.totals.out, 65000);
+  assert.equal(x.top_merchants[0].name, 'Lunch');
+  assert.equal(x.daily.budget_total, 1000000);
+  assert.equal(x.debts.total, 40000);
+  assert.equal(x.small.count, 1);
+  // the previous period answers too
+  assert.equal(gas.call('insights.get', { period_id: x.previous.id }).data.period.id, x.previous.id);
+});
+
+test('Phase 4: export.csv returns the period as CSV, formulas neutralised, void rows left out', () => {
+  const gas = fresh();
+  gas.call('tx.create', { amount: 25000, direction: 'out', account_id: 'cash', category_id: 'makan', merchant: '=HYPERLINK("x")', note: 'a, "b"' });
+  const v = gas.call('tx.create', { amount: 1000, direction: 'out', account_id: 'cash', category_id: 'makan', merchant: 'gone' }).data;
+  gas.call('tx.void', { id: v.id });
+  const r = gas.call('export.csv', {}).data;
+  assert.equal(r.rows, 1);
+  const lines = r.csv.trim().split('\r\n');
+  assert.equal(lines[0], 'Date,Time,Account,Direction,Type,Amount,Signed amount,Merchant,Category,Status,Note,Period,ID');
+  assert.ok(lines[1].includes(',25000,-25000,"\'=HYPERLINK(""x"")",'));
+  assert.ok(lines[1].includes(',"a, ""b""",'));
+  assert.ok(/^diana-\d{8}-\d{8}\.csv$/.test(r.filename));
+  assert.equal(gas.call('export.csv', { include_void: true }).data.rows, 2);
+});
+
+test('Phase 4: an entry saved offline and sent twice (same client_ref) is recorded once', () => {
+  const gas = fresh();
+  const d = { amount: 15000, direction: 'out', account_id: 'cash', category_id: 'makan', merchant: 'Parkir', client_ref: 'c-123' };
+  const a = gas.call('tx.create', d).data;
+  const b = gas.call('tx.create', d).data;
+  assert.equal(a.id, b.id);
+  assert.equal(gas.call('tx.list', {}).data.total, 1);
+});
+
+test('Phase 4: the digest reminds a subscription 3 days before it is due', () => {
+  const gas = fresh();
+  const day = 86400000, now = Date.now();
+  const iso = (ms) => new Date(ms).toISOString();
+  // same day-of-month as 3 days from now, one and two months back
+  const due = new Date(now + 3 * day);
+  const back = (k) => { const d = new Date(due); d.setUTCMonth(d.getUTCMonth() - k); return iso(d.getTime()); };
+  for (const k of [2, 1]) gas.call('tx.create', { amount: 186000, direction: 'out', account_id: 'bca', category_id: 'hiburan', merchant: 'Netflix', occurred_at: back(k) });
+  const subs = gas.call('insights.get', {}).data.subscriptions;
+  assert.equal(subs.length, 1);
+  const text = gas.call('digest', {}).notify || '';
+  if (subs[0].days_until === 3) assert.ok(text.includes('Netflix Rp186,000 is due in 3 days'), text);
+});

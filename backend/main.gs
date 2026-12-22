@@ -92,6 +92,8 @@ var ROUTES_ = {
   'recon.submit': { write: true, fn: function (d) { return Recon.submit(d); } },
   'installment.create': { write: true, fn: function (d) { return Recon.installmentCreate(d); } },
   'installment.cancel': { write: true, fn: function (d) { return Recon.installmentCancel(d); } },
+  'insights.get': { fn: function (d) { return Insights.get(d); } },
+  'export.csv': { fn: function (d) { return Insights.exportCsv(d); } },
   'settings.get': { fn: function () { return { data: Repo.settings() }; } },
   'settings.update': { write: true, fn: function (d) { return Api.settingsUpdate(d); } }
 };

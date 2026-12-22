@@ -1,6 +1,7 @@
 import { call, errorText } from '../api.js';
 import { rp, rpShort, esc, localInputValue, fromLocalInput } from '../format.js';
 import { $, $$, toast, catMap } from '../ui.js';
+import { enqueue, newRef, RETRYABLE } from '../outbox.js';
 
 /** Input manual: nominal → kategori → simpan (≤ 3 tap). Akun default Dompet Tunai. */
 export async function render(el, ctx) {
@@ -103,14 +104,27 @@ export async function render(el, ctx) {
     s.saving = true;
     paintAmount();
     saveBtn.textContent = 'Saving…';
+    // the same client_ref on every attempt: the server records the entry once
+    const data = {
+      amount: s.amount, direction: s.direction, category_id: s.category_id,
+      account_id: $('#acc', el).value, merchant: $('#merchant', el).value.trim(),
+      note: $('#note', el).value.trim(), occurred_at: fromLocalInput($('#when', el).value) || new Date().toISOString(),
+      client_ref: newRef()
+    };
     try {
-      const tx = await call('tx.create', {
-        amount: s.amount, direction: s.direction, category_id: s.category_id,
-        account_id: $('#acc', el).value, merchant: $('#merchant', el).value.trim(),
-        note: $('#note', el).value.trim(), occurred_at: fromLocalInput($('#when', el).value)
-      });
-      const c = cats[tx.category_id];
-      toast(`✓ ${rp(tx.amount)} · ${c ? c.name : tx.category_id}`);
+      let tx;
+      try {
+        tx = await call('tx.create', data);
+        const c = cats[tx.category_id];
+        toast(`✓ ${rp(tx.amount)} · ${c ? c.name : tx.category_id}`);
+      } catch (e) {
+        if (!RETRYABLE.has(e.code)) throw e;
+        // no signal / server busy: keep it on the phone, send it later
+        await enqueue('tx.create', data); // Home lists it as "not synced" until it reaches the server
+        toast('Saved on this phone. It will sync when you\'re online.', 3600);
+        ctx.go('home');
+        return;
+      }
       // optimistic: Home shows the new transaction right away; the server copy follows
       const b0 = ctx.boot;
       if (b0) {

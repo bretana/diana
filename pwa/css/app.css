@@ -305,3 +305,25 @@ details summary { cursor: pointer; padding: 10px 2px; font-size: 14px; color: va
 .review-progress i.on { background: var(--accent); }
 .split-line { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; margin-bottom: 8px; }
 .ink { background: var(--text); color: var(--bg); }
+
+/* ---------------------------------------------------------------- Insights (Phase 4) */
+a.pace { display: block; color: var(--muted); }
+.pace .link { color: var(--accent); font-weight: 600; white-space: nowrap; }
+.stat3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.stat3 .label, .card > .label { font-size: 12px; color: var(--muted); font-weight: 500; }
+.stat3 .value { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; margin-top: 2px; }
+.chg { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.chg.bad { color: var(--danger); }
+.chg.good { color: var(--in); }
+.kvrow { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; font-size: 14px; }
+.kvrow + .kvrow { border-top: 1px solid var(--line); }
+.kvrow > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .ic.rank { font-size: 14px; font-weight: 700; color: var(--muted); }
+.daychart { display: block; width: 100%; height: 72px; margin: 12px 0 4px; }
+.daychart rect { fill: var(--accent); }
+.daychart rect.future { fill: var(--surface-3); }
+.daychart .avg { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.heat { display: block; width: 100%; margin-top: 12px; }
+.heat rect.on { fill: var(--accent); }
+.heat rect.off { fill: var(--surface-2); }
+.heat text { font-size: 8px; fill: var(--muted); font-family: inherit; }
