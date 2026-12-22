@@ -56,23 +56,32 @@ export async function render(el, ctx, route) {
   load(false);
 }
 
+/** Day-to-day budgets: everything except the fixed categories (instalments, family, bills, savings, plans). */
+function fixedSet(b) { return new Set(b.fixed_categories || String(b.settings?.fixed_categories || '').split(',').map((x) => x.trim()).filter(Boolean)); }
+function flexRows(b) { const f = fixedSet(b); return (b.budgets || []).filter((r) => !f.has(r.category_id)); }
+function flexLeft(b) { return flexRows(b).reduce((a, r) => a + (r.limit ? r.limit - r.used : 0), 0); }
+
 function heroCard(b) {
   const s = b.summary;
   const p = b.period;
   const days = p.progress.remaining;
-  const rows = b.budgets || [];
+  const rows = flexRows(b);
   const limit = rows.reduce((a, r) => a + (r.limit || 0), 0);
   if (limit) {
     const used = rows.reduce((a, r) => a + (r.limit ? r.used : 0), 0);
     const left = limit - used;
-    const perDay = left > 0 ? Math.floor(left / Math.max(1, days)) : 0;
+    // the daily amount can't be more than the cash allows (Safe to spend)
+    const cash = b.safe ? Math.max(0, b.safe.safe) : Infinity;
+    const capped = cash < left;
+    const perDay = left > 0 ? Math.floor(Math.min(left, cash) / Math.max(1, days)) : 0;
     const pct = Math.min(100, Math.round((used / limit) * 100));
     return `<a class="hero-card${left < 0 ? ' over' : ''}" href="#/budget" style="display:block">
       <div class="label">${left >= 0 ? 'Left to spend' : 'Over budget'}</div>
       <div class="value num">${rp(Math.abs(left))}</div>
-      <div class="sub">${left > 0 ? `About <b>${rpShort(perDay)}</b> a day for ${days} day${days === 1 ? '' : 's'}` : 'Time to slow down until payday'}</div>
+      <div class="sub">${left > 0 && perDay > 0 ? `About <b>${rpShort(perDay)}</b> a day for ${days} day${days === 1 ? '' : 's'}${capped ? ' (what your cash allows)' : ''}`
+        : left > 0 ? 'Your cash is already promised: see Safe to spend' : 'Time to slow down until payday'}</div>
       <div class="meter"><i style="width:${pct}%"></i></div>
-      <div class="foot"><span>${rpShort(used)} of ${rpShort(limit)} budgeted</span><span>${pct}%</span></div>
+      <div class="foot"><span>${rpShort(used)} of ${rpShort(limit)} for day-to-day</span><span>${pct}%</span></div>
     </a>`;
   }
   return `<div class="hero-card">
@@ -87,11 +96,29 @@ function heroCard(b) {
 function safeCard(b) {
   const x = b.safe;
   if (!x) return '';
-  const minus = [x.debt ? `card debt ${rpShort(x.debt)}` : '', x.bills ? `bills due ${rpShort(x.bills)}` : ''].filter(Boolean).join(' and ');
+  const aside = (x.planned || 0) + (x.goals || 0) + (x.fixed || 0) + (x.bills || 0);
+  const minus = [x.debt ? `card debt ${rpShort(x.debt)}` : '', aside ? `set aside ${rpShort(aside)}` : ''].filter(Boolean).join(' and ');
   return `<a class="card safe-card" href="#" id="safeBtn">
     <div class="safe-top"><span class="label">Safe to spend</span>
       <span class="num value${x.safe < 0 ? ' over' : ''}">${x.safe < 0 ? '−' : ''}${rp(Math.abs(x.safe))}</span></div>
     <div class="small muted">${minus ? `Cash in your accounts minus ${minus}` : 'Cash in your accounts'}${x.safe > 0 ? ` · about ${rpShort(x.per_day)} a day` : ''}<span class="go"> ›</span></div>
+  </a>`;
+}
+
+/** What is promised before payday: planned payments, savings, fixed budgets not used yet. */
+function asideCard(b, cats) {
+  const x = b.safe;
+  if (!x) return '';
+  const items = [
+    ...(x.plan_rows || []).map((p) => [p.name, p.amount]),
+    ...(x.goal_rows || []).map((g) => [g.name, g.amount]),
+    ...(x.fixed_rows || []).map((f) => [(cats[f.category_id] || { name: f.category_id }).name, f.amount])
+  ];
+  const total = items.reduce((a, i) => a + i[1], 0);
+  if (!total) return `<a class="card aside-card" href="#/plan"><div class="safe-top"><span class="label">Plan</span><span class="muted small">Payments & savings goals ›</span></div></a>`;
+  return `<a class="card aside-card" href="#/plan">
+    <div class="safe-top"><span class="label">Set aside before payday</span><span class="num value">${rp(total)}</span></div>
+    <div class="small muted">${items.slice(0, 4).map((i) => `${esc(i[0])} ${rpShort(i[1])}`).join(' · ')}${items.length > 4 ? ` · +${items.length - 4} more` : ''} ›</div>
   </a>`;
 }
 
@@ -102,21 +129,32 @@ function safeSheet(b) {
   const date = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short' }).format(new Date(iso));
   sheet(`<h3>Safe to spend</h3>
     <div class="safe-total num${x.safe < 0 ? ' over' : ''}">${x.safe < 0 ? '−' : ''}${rp(Math.abs(x.safe))}</div>
-    <p class="small muted" style="margin:4px 2px 14px">Your budget counts a card purchase in the month you made it. This is your cash: what is left after paying what you owe and the bills still due before payday${x.safe > 0 ? ` (about <b>${rpShort(x.per_day)}</b> a day for ${x.days_left} day${x.days_left === 1 ? '' : 's'})` : ''}.</p>
+    <p class="small muted" style="margin:4px 2px 14px">Your budget counts a card purchase in the month you made it. This is your cash: what is left after what you owe, the bills and plans due before payday and your savings${x.safe > 0 ? ` (about <b>${rpShort(x.per_day)}</b> a day for ${x.days_left} day${x.days_left === 1 ? '' : 's'})` : ''}.</p>
     <h2 class="section" style="margin-top:6px">Cash in your accounts <span class="num">${rp(x.cash)}</span></h2>
     <div class="list">${x.cash_rows.map((r) => line(r.name, r.amount)).join('') || '<div class="row"><span class="main muted">No balances yet</span></div>'}</div>
     ${x.debt_rows.length ? `<h2 class="section">Card debt still owed <span class="num">−${rp(x.debt)}</span></h2>
       <div class="list">${x.debt_rows.map((r) => line(r.name, r.amount, '−')).join('')}</div>` : ''}
     ${x.bill_rows.length ? `<h2 class="section">Bills due before payday <span class="num">−${rp(x.bills)}</span></h2>
       <div class="list">${x.bill_rows.map((r) => line(r.merchant + ' · ' + date(r.next_at), r.amount, '−')).join('')}</div>` : ''}
+    ${(x.plan_rows || []).length ? `<h2 class="section">Planned payments <span class="num">−${rp(x.planned)}</span></h2>
+      <div class="list">${x.plan_rows.map((r) => line(r.name + ' · ' + date(r.due_at), r.amount, '−')).join('')}</div>` : ''}
+    ${(x.goal_rows || []).length ? `<h2 class="section">Savings <span class="num">−${rp(x.goals)}</span></h2>
+      <div class="list">${x.goal_rows.map((r) => line(r.name + (r.due ? ' · this month' : ' · set aside'), r.amount, '−')).join('')}</div>` : ''}
+    ${(x.fixed_rows || []).length ? `<h2 class="section">Fixed budgets not paid yet <span class="num">−${rp(x.fixed)}</span></h2>
+      <div class="list">${x.fixed_rows.map((r) => line((catMap(b)[r.category_id] || { name: r.category_id }).name, r.amount, '−')).join('')}</div>` : ''}
     <p class="small muted" style="margin:14px 2px 0">Only as right as your balances: do the weekly balance check in Accounts. Card purchases appear when you import the card statement.</p>
-    <a class="btn secondary" href="#/accounts" data-close style="margin-top:14px;display:block;text-align:center">Check balances</a>`);
+    <div class="btn-row"><a class="btn secondary" href="#/plan" data-close style="text-align:center">Plan</a><a class="btn secondary" href="#/accounts" data-close style="text-align:center">Check balances</a></div>`);
 }
 
 function notices(b, queued) {
   const s = b.summary;
   const out = [];
   if (queued.length) out.push(`<a class="notice warn" href="#" id="syncNow"><span class="dot"></span>${queued.length} entr${queued.length === 1 ? 'y' : 'ies'} saved offline, not synced yet<span class="go">↻</span></a>`);
+  // card guard (owner: Diana is the reminder that card debt must not pile up again)
+  const sf = b.safe || {};
+  if (sf.card_fees_60d) out.push(`<a class="notice danger" href="#/insights"><span class="dot"></span>You paid ${rpShort(sf.card_fees_60d)} card interest & late fees in 2 months. Pay the card in full.<span class="go">›</span></a>`);
+  const left = flexLeft(b);
+  if (sf.card_spend && flexRows(b).length && sf.card_spend > Math.max(0, left)) out.push(`<a class="notice warn" href="#/budget"><span class="dot"></span>Card spending this month ${rpShort(sf.card_spend)} is more than your day-to-day budget left<span class="go">›</span></a>`);
   if (s.needs_review) out.push(`<a class="notice" href="#/review"><span class="dot"></span>${s.needs_review} transaction${s.needs_review === 1 ? '' : 's'} to review<span class="go">›</span></a>`);
   if (b.counts.raw_failed_7d) out.push(`<a class="notice danger" href="#/raw/failed"><span class="dot"></span>${b.counts.raw_failed_7d} notification${b.counts.raw_failed_7d === 1 ? '' : 's'} couldn't be read<span class="go">›</span></a>`);
   // weekly balance check (PRD 10): on Sundays, or when a checked account hasn't been checked for a week
@@ -129,7 +167,7 @@ function notices(b, queued) {
 }
 
 function budgetsSection(b, cats) {
-  const rows = (b.budgets || []).slice(0, 4);
+  const rows = flexRows(b).slice(0, 4);
   if (!rows.length) return '';
   return `<h2 class="section">Budgets <a href="#/budget">See all</a></h2>
     <a class="list" href="#/budget" style="display:block;color:inherit">${rows.map((r) => {
@@ -172,6 +210,7 @@ function view(b, error, queued) {
   ${error ? `<div class="banner danger" style="margin-top:10px">⚠️ ${esc(error)} · showing data from ${esc(relTime(b.now))}</div>` : ''}
   <div style="margin-top:12px">${heroCard(b)}</div>
   ${safeCard(b)}
+  ${asideCard(b, cats)}
   ${notices(b, queued)}
   <div class="trio">
     <div><div class="label">Spent</div><div class="value num">${rpShort(s.out)}</div></div>

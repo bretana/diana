@@ -457,3 +457,34 @@ test('Safe to spend: cash − card debt − bills due before payday (card bills 
   const y = plain(DianaSafe.compute({ accounts, subscriptions: [], period: Object.assign({ id: 'P2026-12' }, period), now, settings: {}, billPaylater: { kredivo: true }, txs }));
   assert.equal(y.debt_paid, 4882396, 'only card payments of this period');
 });
+
+test('Plans: payments are paid by spending in their category (oldest due first); goals track savings and pauses', () => {
+  const { DianaPlans, DianaSafe } = core;
+  const period = { id: 'P2026-12', start_at: '2026-12-22T00:00:00+07:00', days: 34 };
+  const plans = [
+    { id: 'p1', kind: 'payment', name: 'Renovation 1', category_id: 'renovasi', amount: 6400000, due_at: '2027-01-12T00:00:00+07:00', start_at: '2026-12-22T00:00:00+07:00', status: 'active' },
+    { id: 'p2', kind: 'payment', name: 'Renovation 2', category_id: 'renovasi', amount: 3600000, due_at: '2027-01-25T00:00:00+07:00', start_at: '2026-12-22T00:00:00+07:00', status: 'active' },
+    { id: 'p3', kind: 'payment', name: 'Tax', category_id: 'pajak', amount: 3300000, due_at: '2027-01-12T00:00:00+07:00', start_at: '2026-12-22T00:00:00+07:00', status: 'active' },
+    { id: 'g1', kind: 'goal', name: 'Wedding', amount: 120000000, monthly: 5000000, kept_in: 'bca', paused_period: 'P2026-12', status: 'active' },
+    { id: 'g2', kind: 'goal', name: 'Emergency fund', amount: 45000000, monthly: 1000000, kept_in: 'bca', status: 'active' },
+    { id: 's1', kind: 'saving', goal_id: 'g2', amount: 400000, kept_in: 'bca', start_at: '2026-12-23T10:00:00+07:00', status: 'active' }
+  ];
+  const tx = (cat, amount, at) => ({ category_id: cat, amount, occurred_at: at, status: 'confirmed', direction: 'out', type: 'expense' });
+  const txs = [tx('renovasi', 7000000, '2026-12-28T10:00:00+07:00'), tx('renovasi', 999, '2026-12-01T10:00:00+07:00'), tx('makan', 50000, '2026-12-28T10:00:00+07:00')];
+  const pay = plain(DianaPlans.payments(plans, txs));
+  const by = Object.fromEntries(pay.map(p => [p.id, p]));
+  assert.deepEqual([by.p1.paid, by.p1.done, by.p2.paid, by.p2.remaining, by.p3.remaining], [6400000, true, 600000, 3000000, 3300000]);
+  const goals = plain(DianaPlans.goals(plans, period));
+  const w = goals.find(g => g.id === 'g1'), e = goals.find(g => g.id === 'g2');
+  assert.deepEqual([w.due, w.paused], [0, true]);
+  assert.deepEqual([e.saved, e.due, e.held.bca], [400000, 600000, 400000]);
+
+  const accounts = [{ id: 'bca', name: 'BCA', is_liability: false, active: true, balance: 20000000 }];
+  const x = plain(DianaSafe.compute({ accounts, period, now: '2026-12-29T10:00:00+07:00', settings: {}, payments: pay, goals,
+    fixed: [{ category_id: 'keluarga', limit: 2000000, used: 1500000 }, { category_id: 'cicilan', limit: 7050000, used: 7050000 }] }));
+  // tax 3.3M due before payday; renovation part 2 (25 Jan) is after payday; emergency: 600K still to set aside + 400K kept in BCA
+  assert.equal(x.planned, 3300000);
+  assert.equal(x.goals, 1000000);
+  assert.equal(x.fixed, 500000);
+  assert.equal(x.safe, 20000000 - 3300000 - 1000000 - 500000);
+});

@@ -47,7 +47,10 @@ function setup() {
       });
     });
   }
-  if (!Repo.all('Categories').length) DianaSchema.seed.categories.forEach(function (c) { Repo.insert('Categories', c); });
+  // seed categories; a category added in a later version (e.g. Home Renovation, Taxes) is added once, by id
+  var haveCats = {};
+  Repo.all('Categories').forEach(function (c) { haveCats[c.id] = true; });
+  DianaSchema.seed.categories.forEach(function (c) { if (!haveCats[c.id]) Repo.insert('Categories', c); });
   if (!Repo.all('KeywordRules').length) DianaSchema.seed.keywordRules.forEach(function (k) { Repo.insert('KeywordRules', k); });
   else {
     // add seed keywords that are missing (e.g. English words added later); existing rules are untouched

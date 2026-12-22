@@ -168,6 +168,13 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   − card debt owed − repeating bills due before payday (`core/safe.js`, `bootstrap.safe`). Excluded: settings `safe_exclude`
   (bca_tapres, locked savings) and pay-later paid as bills (Kredivo). Under "Saved" a note shows card bills paid this period for
   earlier spending ("cash kept"). Accuracy depends on balances: BCA opening / weekly check, card opening set from myBCA.
+- **Plan + honest Home (2026-12-22, Web App Version 22, SW v20)**: owner ("pasang aja"): `core/plans.js` + `plans.gs`, Plans tab
+  (auto-created). Planned payments (tax, renovation) are paid by spending in their category since start_at, oldest due first;
+  savings goals (monthly, target, paused_period, savings rows kept_in an account). Safe to spend also subtracts payments due
+  before payday, goal amounts still to set aside + set-aside money kept in a counted account, and unused fixed budgets
+  (`settings.fixed_categories`: cicilan, keluarga, tagihan, tabungan, pajak, renovasi). Home "Left to spend" = day-to-day
+  (non-fixed) budgets only, per day capped by Safe to spend; "Set aside before payday" card → `#/plan`; card guard notices
+  (card interest/fees in 60 days; card spending > day-to-day left). New categories `renovasi` (Home Renovation), `pajak` (Taxes).
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's

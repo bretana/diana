@@ -829,3 +829,24 @@ test('bootstrap has the Safe to spend numbers', () => {
   const s = gas.call('bootstrap', { fresh: true }).data.safe;
   assert.ok(s && typeof s.safe === 'number' && Array.isArray(s.cash_rows));
 });
+
+test('plan.* routes: payment, goal, saving, pause; Safe to spend follows', () => {
+  const gas = fresh();
+  const due = gas.call('bootstrap', { fresh: true }).data.period.start_at.slice(0, 10); // inside this period: before payday
+  let v = gas.call('plan.save', { kind: 'payment', name: 'Tax', amount: '3.300.000', category_id: 'pajak', due }).data;
+  assert.equal(v.payments.length, 1);
+  assert.equal(v.payments[0].remaining, 3300000);
+  v = gas.call('plan.save', { kind: 'goal', name: 'Emergency fund', amount: 45000000, monthly: 1000000, kept_in: 'bca' }).data;
+  const g = v.goals[0];
+  assert.equal(g.due, 1000000);
+  v = gas.call('plan.saving', { goal_id: g.id, amount: 1000000, kept_in: 'bca' }).data;
+  assert.equal(v.goals[0].due, 0);
+  v = gas.call('plan.pause', { goal_id: g.id, paused: true }).data;
+  assert.equal(v.goals[0].paused, true);
+  const safe = gas.call('bootstrap', { fresh: true }).data.safe;
+  assert.equal(safe.planned, 3300000);
+  assert.equal(safe.goals, 1000000, 'money set aside but kept in BCA is not spendable');
+  assert.ok(gas.call('plan.save', { kind: 'payment', name: 'x', amount: 1, category_id: 'gaji', due }).error, 'income category refused');
+  v = gas.call('plan.remove', { id: g.id }).data;
+  assert.equal(v.goals.length, 0);
+});

@@ -59,6 +59,15 @@ var DianaSchema = (function () {
     InstallmentCharges: [
       ['plan_id', 'str'], ['period_id', 'str'], ['amount', 'int'], ['category_id', 'str'], ['tx_id', 'str']
     ],
+    // Planned money (owner, 22 Dec 2026): one-off payments (tax, renovation) and savings goals (wedding, emergency fund).
+    // kind: payment (amount, due_at, category_id: paid by spending in that category since start_at)
+    //       goal (amount = target, monthly, due_at = target date, kept_in default, paused_period)
+    //       saving (goal_id, amount, start_at = when, kept_in: '' = moved out of my tracked cash, else an account id)
+    Plans: [
+      ['id', 'str'], ['kind', 'str'], ['name', 'str'], ['category_id', 'str'], ['amount', 'int'], ['monthly', 'int'],
+      ['due_at', 'dt'], ['start_at', 'dt'], ['goal_id', 'str'], ['kept_in', 'str'], ['paused_period', 'str'],
+      ['status', 'str'], ['created_at', 'dt'], ['note', 'str']
+    ],
     Settings: [
       ['key', 'str'], ['value', 'str']
     ],
@@ -101,6 +110,8 @@ var DianaSchema = (function () {
     ['biaya_bank', 'Bank Fees', 'expense', '🏦'],
     ['transfer_orang', 'Transfers to People', 'expense', '↗️'],
     ['lain', 'Other', 'expense', '📦'],
+    ['renovasi', 'Home Renovation', 'expense', '🔨'],
+    ['pajak', 'Taxes', 'expense', '🧾'],
     ['gaji', 'Salary', 'income', '💼'],
     ['freelance', 'Freelance', 'income', '🧑‍💻'],
     ['cashback', 'Cashback', 'income', '🎁'],
@@ -143,6 +154,7 @@ var DianaSchema = (function () {
     small_spend_threshold: '30000',
     subscription_ignore: 'PAYMENT,SHOPPING,PEMBAYARAN,BELANJA,TRANSFER,TOP UP',
     safe_exclude: '', // account ids left out of "Safe to spend" (e.g. a locked savings plan)
+    fixed_categories: 'cicilan,keluarga,tagihan,tabungan,pajak,renovasi', // set aside, not in "Left to spend"
     hangout_threshold: '300000',
     dedupe_window_sec: '180',
     transfer_pair_window_sec: '600',

@@ -340,3 +340,12 @@ a.pace { display: block; color: var(--muted); }
 .safe-card .value.over, .safe-total.over { color: var(--danger); }
 .safe-card .go { color: var(--muted); }
 .safe-total { font-size: 34px; font-weight: 750; letter-spacing: -0.03em; }
+
+/* Plan screen: choosing one row of a list, destructive buttons */
+.list .row[aria-pressed="true"] { background: var(--surface-3); box-shadow: inset 3px 0 0 var(--text); }
+.btn.danger-text { color: var(--danger); }
+/* Home: Set aside card */
+.aside-card { display: block; color: inherit; margin-top: 12px; }
+.aside-card .safe-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 4px; }
+.aside-card .label { font-weight: 600; }
+.aside-card .value { font-size: 18px; font-weight: 700; }

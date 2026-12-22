@@ -45,6 +45,15 @@ var Api = (function () {
 
     var sorted = txs.slice().sort(function (a, b) { return DianaUtil.ms(b.occurred_at) - DianaUtil.ms(a.occurred_at); });
 
+    // fixed categories (instalments, family, bills …) are set aside, not part of "Left to spend";
+    // the part of their budget not used yet is money already promised (savings and planned payments are counted as plans)
+    var budgets = Plan.homeBudgets(period.id);
+    var fixedCats = DianaUtil.splitList(settings.fixed_categories || '');
+    var plans = Plans.view(now, txs);
+    var planCats = {};
+    plans.payments.forEach(function (p) { planCats[p.category_id] = true; });
+    var fixedLeft = budgets.filter(function (r) { return fixedCats.indexOf(r.category_id) >= 0 && r.category_id !== 'tabungan' && !planCats[r.category_id]; });
+
     var data = {
       now: now,
       version: DIANA_VERSION,
@@ -56,11 +65,14 @@ var Api = (function () {
       recent: sorted.slice(0, 30).map(slimTx),
       quick: quickTemplates(sorted, now),
       counts: { raw_failed_7d: rawFailed, raw_total: raws.length },
-      budgets: Plan.homeBudgets(period.id),
-      // cash view next to the budget: what is really left after card debt and bills still due before payday
+      budgets: budgets,
+      fixed_categories: fixedCats,
+      plans: plans,
+      // cash view next to the budget: what is really left after card debt, bills, plans and savings before payday
       safe: DianaSafe.compute({
         accounts: accounts, period: period, now: now, settings: settings, billPaylater: Svc.billPaylaterIds(), txs: txs,
-        subscriptions: DianaInsights.subscriptions(txs, now, settings, categoriesById())
+        subscriptions: DianaInsights.subscriptions(txs, now, settings, categoriesById()),
+        payments: plans.payments, goals: plans.goals, fixed: fixedLeft
       }),
       previous_period_id: DianaPeriod.previousOf(Repo.all('Periods'), period, settings).id,
       settings: settings,

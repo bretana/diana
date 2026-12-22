@@ -1176,6 +1176,72 @@ var DianaPeriod = (function () {
   };
 })();
 
+// ===== core/plans.js =====
+/**
+ * Diana — planned money (owner, 22 Dec 2026). PURE.
+ * payments: one-off payments with a due date (tax, renovation). A payment is paid by SPENDING in its category from
+ *   its start date on (no manual "mark as paid"): several payments of one category are filled oldest due first.
+ * goals: savings goals with a target and a monthly amount. Money set aside is a `saving` row: kept in a tracked
+ *   account (kept_in = account id: still in that balance, so not spendable) or moved out (kept_in '': already gone).
+ *   A goal can be paused for one period.
+ */
+var DianaPlans = (function () {
+  var U = function () { return DianaUtil; };
+  var DAY = 86400000;
+  function ms(iso) { return iso ? U().ms(iso) : 0; }
+  function live(p) { return p.status !== 'cancelled' && p.status !== 'deleted'; }
+
+  /** [{ id, name, category_id, amount, due_at, start_at, paid, remaining, done }] sorted by due date */
+  function payments(plans, txs) {
+    var list = (plans || []).filter(function (p) { return p.kind === 'payment' && live(p); });
+    var byCat = {};
+    list.forEach(function (p) { (byCat[p.category_id] = byCat[p.category_id] || []).push(p); });
+    var out = [];
+    Object.keys(byCat).forEach(function (cat) {
+      var ps = byCat[cat].sort(function (a, b) { return ms(a.due_at) - ms(b.due_at); });
+      var since = Math.min.apply(null, ps.map(function (p) { return ms(p.start_at || p.created_at); }));
+      var pool = (txs || []).reduce(function (s, t) {
+        return t.category_id === cat && ms(t.occurred_at) >= since ? s + DianaBudget.contribution(t) : s;
+      }, 0);
+      ps.forEach(function (p) {
+        var amount = U().toInt(p.amount, 0);
+        var paid = Math.max(0, Math.min(amount, pool));
+        pool -= paid;
+        out.push({ id: p.id, name: p.name, category_id: cat, amount: amount, due_at: p.due_at, start_at: p.start_at,
+          paid: paid, remaining: amount - paid, done: paid >= amount, note: p.note || '' });
+      });
+    });
+    return out.sort(function (a, b) { return ms(a.due_at) - ms(b.due_at); });
+  }
+
+  /**
+   * [{ id, name, target, monthly, target_at, kept_in, saved, saved_period, held: { accountId: amount }, due, paused }]
+   * period: { id, start_at, days }
+   */
+  function goals(plans, period) {
+    var start = ms(period.start_at), end = start + period.days * DAY;
+    var savings = (plans || []).filter(function (p) { return p.kind === 'saving' && live(p); });
+    return (plans || []).filter(function (p) { return p.kind === 'goal' && live(p); }).map(function (g) {
+      var mine = savings.filter(function (s) { return s.goal_id === g.id; });
+      var saved = 0, inPeriod = 0, held = {};
+      mine.forEach(function (s) {
+        var a = U().toInt(s.amount, 0);
+        saved += a;
+        var at = ms(s.start_at || s.created_at);
+        if (at >= start && at < end) inPeriod += a;
+        if (s.kept_in) held[s.kept_in] = (held[s.kept_in] || 0) + a;
+      });
+      var monthly = U().toInt(g.monthly, 0), target = U().toInt(g.amount, 0);
+      var paused = g.paused_period === period.id;
+      var due = paused ? 0 : Math.max(0, Math.min(monthly - inPeriod, target ? target - saved : Infinity));
+      return { id: g.id, name: g.name, target: target, monthly: monthly, target_at: g.due_at, kept_in: g.kept_in || '',
+        saved: saved, saved_period: inPeriod, held: held, due: Math.max(0, due), paused: paused, note: g.note || '' };
+    });
+  }
+
+  return { payments: payments, goals: goals };
+})();
+
 // ===== core/recon.js =====
 /**
  * Diana — weekly balance reconciliation (PRD 10) and instalments (6.12, 9.2). PURE.
@@ -1364,12 +1430,18 @@ var DianaReview = (function () {
 /**
  * Diana — "Safe to spend" (owner, 22 Dec 2026). PURE.
  * The budget follows the purchase date (a card purchase counts in the month it was made); this is the CASH view:
- *   safe = money in my own accounts − card debt still owed − repeating bills still due before payday.
+ *   safe = money in my own accounts
+ *        − card debt still owed
+ *        − repeating bills due before payday (detected subscriptions paid from my accounts)
+ *        − planned payments due before payday (what is left of them: tax, renovation …)
+ *        − savings goals: still to set aside this period + money already set aside but kept in a counted account
+ *        − fixed budgets not used yet this period (family, bills … : money already promised)
  * A card purchase lowers it at once (the debt grows), although the bill is paid next month.
  * Not counted:
  *   - accounts listed in settings.safe_exclude (e.g. a locked savings plan like BCA Tapres)
  *   - pay-later accounts paid as a bill (Kredivo: its payment is already spending, its debt isn't tracked)
  *   - a bill whose account is a liability (it is charged to the card: it adds to card debt, paid next period)
+ * Card guard: card spending this period and card interest/fees of the last 60 days.
  */
 var DianaSafe = (function () {
   var U = function () { return DianaUtil; };
@@ -1377,14 +1449,16 @@ var DianaSafe = (function () {
 
   /**
    * a: { accounts: [{ id, name, is_liability, active, balance }], subscriptions: DianaInsights.subscriptions(),
-   *      period: { id, start_at, days }, now, settings, billPaylater: { accountId: true }, txs (for debt_paid) }
+   *      period: { id, start_at, days }, now, settings, billPaylater: { accountId: true }, txs,
+   *      payments: DianaPlans.payments(), goals: DianaPlans.goals(), fixed: [{ category_id, limit, used }] }
    */
   function compute(a) {
     var exclude = U().splitList((a.settings && a.settings.safe_exclude) || '');
     var bill = a.billPaylater || {};
     var accounts = (a.accounts || []).filter(function (x) { return x.active !== false && exclude.indexOf(x.id) < 0 && !bill[x.id]; });
-    var liab = {};
+    var liab = {}, counted = {};
     (a.accounts || []).forEach(function (x) { if (x.is_liability) liab[x.id] = true; });
+    accounts.forEach(function (x) { if (!x.is_liability) counted[x.id] = true; });
 
     var cash = [], debts = [];
     accounts.forEach(function (x) {
@@ -1393,30 +1467,50 @@ var DianaSafe = (function () {
       else if (b !== 0) cash.push({ id: x.id, name: x.name, amount: b });
     });
 
-    var endMs = U().ms(a.period.start_at) + a.period.days * DAY;
+    var startMs = U().ms(a.period.start_at);
+    var endMs = startMs + a.period.days * DAY;
     var nowMs = U().ms(a.now);
+    var today = U().ms(U().startOfDayIso(a.now));
     var bills = (a.subscriptions || []).filter(function (s) {
       var at = U().ms(s.next_at);
-      return at >= U().ms(U().startOfDayIso(a.now)) && at < endMs && !liab[s.account_id] && exclude.indexOf(s.account_id) < 0;
+      return at >= today && at < endMs && !liab[s.account_id] && exclude.indexOf(s.account_id) < 0;
     }).map(function (s) { return { merchant: s.merchant, amount: s.amount, next_at: s.next_at, account_id: s.account_id }; });
 
+    // planned payments still to pay before payday (overdue ones too: the money is still owed)
+    var planned = (a.payments || []).filter(function (p) { return !p.done && U().ms(p.due_at) < endMs; })
+      .map(function (p) { return { id: p.id, name: p.name, amount: p.remaining, due_at: p.due_at, category_id: p.category_id }; });
+    // savings: this period's amount still to set aside, plus what was set aside but still sits in a counted account
+    var goals = (a.goals || []).map(function (g) {
+      var held = 0;
+      Object.keys(g.held || {}).forEach(function (k) { if (counted[k]) held += g.held[k]; });
+      return { id: g.id, name: g.name, due: g.due, held: held, amount: g.due + held };
+    }).filter(function (g) { return g.amount > 0; });
+    var fixed = (a.fixed || []).map(function (f) { return { category_id: f.category_id, amount: Math.max(0, f.limit - f.used) }; })
+      .filter(function (f) { return f.amount > 0; });
+
     var sum = function (list) { return list.reduce(function (t, x) { return t + x.amount; }, 0); };
-    var cashT = sum(cash), debtT = sum(debts), billT = sum(bills);
-    var safe = cashT - debtT - billT;
+    var cashT = sum(cash), debtT = sum(debts), billT = sum(bills), planT = sum(planned), goalT = sum(goals), fixedT = sum(fixed);
+    var safe = cashT - debtT - billT - planT - goalT - fixedT;
+
     // money moved this period from my accounts to a debt (card bill): it paid spending of EARLIER periods,
     // so "Saved" (income − this period's spending) overstates the cash kept by that much
-    var debtPaid = 0;
+    var debtPaid = 0, cardSpend = 0, cardFees = 0;
     (a.txs || []).forEach(function (t) {
-      if (a.period.id && t.period_id === a.period.id && t.status !== 'void' && t.type === 'transfer_internal' && t.direction === 'in' &&
-        liab[t.account_id] && !bill[t.account_id]) debtPaid += t.amount;
+      if (t.status === 'void' || !liab[t.account_id] || bill[t.account_id]) return;
+      if (a.period.id && t.period_id === a.period.id) {
+        if (t.type === 'transfer_internal' && t.direction === 'in') debtPaid += t.amount;
+        cardSpend += DianaBudget.contribution(t);
+      }
+      if (t.type === 'fee' && t.direction === 'out' && nowMs - U().ms(t.occurred_at) <= 60 * DAY) cardFees += t.amount;
     });
     var daysLeft = Math.max(1, Math.ceil((endMs - nowMs) / DAY));
     return {
-      safe: safe, cash: cashT, debt: debtT, bills: billT, debt_paid: debtPaid,
+      safe: safe, cash: cashT, debt: debtT, bills: billT, planned: planT, goals: goalT, fixed: fixedT,
+      debt_paid: debtPaid, card_spend: Math.max(0, cardSpend), card_fees_60d: cardFees,
       per_day: safe > 0 ? Math.floor(safe / daysLeft) : 0, days_left: daysLeft,
       cash_rows: cash.sort(function (x, y) { return y.amount - x.amount; }),
       debt_rows: debts.sort(function (x, y) { return y.amount - x.amount; }),
-      bill_rows: bills
+      bill_rows: bills, plan_rows: planned, goal_rows: goals, fixed_rows: fixed
     };
   }
 
@@ -1485,6 +1579,15 @@ var DianaSchema = (function () {
     InstallmentCharges: [
       ['plan_id', 'str'], ['period_id', 'str'], ['amount', 'int'], ['category_id', 'str'], ['tx_id', 'str']
     ],
+    // Planned money (owner, 22 Dec 2026): one-off payments (tax, renovation) and savings goals (wedding, emergency fund).
+    // kind: payment (amount, due_at, category_id: paid by spending in that category since start_at)
+    //       goal (amount = target, monthly, due_at = target date, kept_in default, paused_period)
+    //       saving (goal_id, amount, start_at = when, kept_in: '' = moved out of my tracked cash, else an account id)
+    Plans: [
+      ['id', 'str'], ['kind', 'str'], ['name', 'str'], ['category_id', 'str'], ['amount', 'int'], ['monthly', 'int'],
+      ['due_at', 'dt'], ['start_at', 'dt'], ['goal_id', 'str'], ['kept_in', 'str'], ['paused_period', 'str'],
+      ['status', 'str'], ['created_at', 'dt'], ['note', 'str']
+    ],
     Settings: [
       ['key', 'str'], ['value', 'str']
     ],
@@ -1527,6 +1630,8 @@ var DianaSchema = (function () {
     ['biaya_bank', 'Bank Fees', 'expense', '🏦'],
     ['transfer_orang', 'Transfers to People', 'expense', '↗️'],
     ['lain', 'Other', 'expense', '📦'],
+    ['renovasi', 'Home Renovation', 'expense', '🔨'],
+    ['pajak', 'Taxes', 'expense', '🧾'],
     ['gaji', 'Salary', 'income', '💼'],
     ['freelance', 'Freelance', 'income', '🧑‍💻'],
     ['cashback', 'Cashback', 'income', '🎁'],
@@ -1569,6 +1674,7 @@ var DianaSchema = (function () {
     small_spend_threshold: '30000',
     subscription_ignore: 'PAYMENT,SHOPPING,PEMBAYARAN,BELANJA,TRANSFER,TOP UP',
     safe_exclude: '', // account ids left out of "Safe to spend" (e.g. a locked savings plan)
+    fixed_categories: 'cicilan,keluarga,tagihan,tabungan,pajak,renovasi', // set aside, not in "Left to spend"
     hangout_threshold: '300000',
     dedupe_window_sec: '180',
     transfer_pair_window_sec: '600',
@@ -2734,6 +2840,15 @@ var Api = (function () {
 
     var sorted = txs.slice().sort(function (a, b) { return DianaUtil.ms(b.occurred_at) - DianaUtil.ms(a.occurred_at); });
 
+    // fixed categories (instalments, family, bills …) are set aside, not part of "Left to spend";
+    // the part of their budget not used yet is money already promised (savings and planned payments are counted as plans)
+    var budgets = Plan.homeBudgets(period.id);
+    var fixedCats = DianaUtil.splitList(settings.fixed_categories || '');
+    var plans = Plans.view(now, txs);
+    var planCats = {};
+    plans.payments.forEach(function (p) { planCats[p.category_id] = true; });
+    var fixedLeft = budgets.filter(function (r) { return fixedCats.indexOf(r.category_id) >= 0 && r.category_id !== 'tabungan' && !planCats[r.category_id]; });
+
     var data = {
       now: now,
       version: DIANA_VERSION,
@@ -2745,11 +2860,14 @@ var Api = (function () {
       recent: sorted.slice(0, 30).map(slimTx),
       quick: quickTemplates(sorted, now),
       counts: { raw_failed_7d: rawFailed, raw_total: raws.length },
-      budgets: Plan.homeBudgets(period.id),
-      // cash view next to the budget: what is really left after card debt and bills still due before payday
+      budgets: budgets,
+      fixed_categories: fixedCats,
+      plans: plans,
+      // cash view next to the budget: what is really left after card debt, bills, plans and savings before payday
       safe: DianaSafe.compute({
         accounts: accounts, period: period, now: now, settings: settings, billPaylater: Svc.billPaylaterIds(), txs: txs,
-        subscriptions: DianaInsights.subscriptions(txs, now, settings, categoriesById())
+        subscriptions: DianaInsights.subscriptions(txs, now, settings, categoriesById()),
+        payments: plans.payments, goals: plans.goals, fixed: fixedLeft
       }),
       previous_period_id: DianaPeriod.previousOf(Repo.all('Periods'), period, settings).id,
       settings: settings,
@@ -3436,6 +3554,11 @@ var ROUTES_ = {
   'account.upsert': { write: true, fn: function (d) { return Api.accountUpsert(d); } },
   'budget.list': { fn: function (d) { return Plan.budgetList(d); } },
   'budget.set': { write: true, fn: function (d) { return Plan.budgetSet(d); } },
+  'plan.list': { fn: function (d) { return Plans.list(d); } },
+  'plan.save': { write: true, fn: function (d) { return Plans.save(d); } },
+  'plan.remove': { write: true, fn: function (d) { return Plans.remove(d); } },
+  'plan.saving': { write: true, fn: function (d) { return Plans.saving(d); } },
+  'plan.pause': { write: true, fn: function (d) { return Plans.pause(d); } },
   'period.start': { write: true, fn: function (d) { return Plan.periodStart(d); } },
   'period.reset': { write: true, fn: function (d) { return Plan.periodReset(d); } },
   'health': { fn: function () { return Plan.health(); } },
@@ -3666,6 +3789,117 @@ var Plan = (function () {
     budgetList: budgetList, budgetSet: budgetSet, periodStart: periodStart, periodReset: periodReset,
     health: health, digest: digest, homeBudgets: homeBudgets
   };
+})();
+
+// ===== plans.gs =====
+/**
+ * Diana — planned payments and savings goals (Plans tab). Pure logic in core/plans.js, used by "Safe to spend".
+ */
+var Plans = (function () {
+  function rows() { return Repo.all('Plans'); }
+
+  function amountOf(v) {
+    var n = typeof v === 'number' ? v : DianaUtil.toInt(String(v === undefined ? '' : v).replace(/[^\d-]/g, ''), NaN);
+    if (!isFinite(n) || n < 0 || Math.round(n) !== n) throw Repo.userError('bad_amount');
+    return n;
+  }
+  function dateOf(v) {
+    var s = String(v || '');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) { var p = s.split('-'); return DianaUtil.jktIso(+p[0], +p[1], +p[2]); }
+    if (s && isFinite(DianaUtil.ms(s))) return DianaUtil.normalizeIso(s);
+    throw Repo.userError('bad_date');
+  }
+
+  /** Everything the Plan screen shows (also what bootstrap passes to Safe to spend). */
+  function view(now, txs) {
+    now = now || DianaUtil.nowIso();
+    var period = Svc.currentPeriod(now);
+    var all = rows();
+    txs = txs || Repo.all('Transactions').filter(function (t) { return t.status !== 'void'; });
+    return {
+      period: period,
+      payments: DianaPlans.payments(all, txs),
+      goals: DianaPlans.goals(all, period)
+    };
+  }
+
+  /** plan.list */
+  function list() { return { data: view() }; }
+
+  /**
+   * plan.save { id?, kind: 'payment'|'goal', name, amount, due (yyyy-mm-dd), category_id (payment), monthly, kept_in (goal) }
+   */
+  function save(d) {
+    d = d || {};
+    var kind = d.kind === 'goal' ? 'goal' : d.kind === 'payment' ? 'payment' : null;
+    if (!kind) throw Repo.userError('bad_kind');
+    var name = Svc.text(d.name || '').trim().slice(0, 60);
+    if (!name) throw Repo.userError('name_required');
+    var patch = { kind: kind, name: name, amount: amountOf(d.amount), note: Svc.text(d.note || '').slice(0, 200) };
+    if (kind === 'payment') {
+      var cats = Svc.categoriesById();
+      if (!cats[d.category_id] || cats[d.category_id].kind !== 'expense') throw Repo.userError('bad_category');
+      if (!patch.amount) throw Repo.userError('bad_amount');
+      patch.category_id = d.category_id;
+      patch.due_at = dateOf(d.due);
+    } else {
+      patch.monthly = amountOf(d.monthly || 0);
+      patch.due_at = d.due ? dateOf(d.due) : '';
+      patch.kept_in = d.kept_in && Svc.accountById(String(d.kept_in)) ? String(d.kept_in) : '';
+    }
+    var now = DianaUtil.nowIso();
+    var before = d.id ? Repo.findBy('Plans', 'id', String(d.id)) : null;
+    var after;
+    if (before) {
+      after = Repo.update('Plans', before.id, patch);
+    } else {
+      patch.id = Repo.newId('pl');
+      patch.status = 'active';
+      patch.created_at = now;
+      patch.start_at = d.start ? dateOf(d.start) : now; // a payment counts spending in its category from now on
+      after = Repo.insert('Plans', patch);
+    }
+    Repo.audit('user', 'plan', after.id, before ? 'update' : 'create', before, after);
+    return { data: view() };
+  }
+
+  /** plan.remove { id } — a goal also drops its savings rows */
+  function remove(d) {
+    var p = Repo.findBy('Plans', 'id', String(d && d.id || ''));
+    if (!p) throw Repo.userError('not_found');
+    Repo.update('Plans', p.id, { status: 'cancelled' });
+    if (p.kind === 'goal') rows().filter(function (s) { return s.kind === 'saving' && s.goal_id === p.id && s.status !== 'cancelled'; })
+      .forEach(function (s) { Repo.update('Plans', s.id, { status: 'cancelled' }); });
+    Repo.audit('user', 'plan', p.id, 'remove', p, null);
+    return { data: view() };
+  }
+
+  /** plan.saving { goal_id, amount (negative = take back), kept_in ('' = moved out of my tracked cash) } */
+  function saving(d) {
+    d = d || {};
+    var g = Repo.findBy('Plans', 'id', String(d.goal_id || ''));
+    if (!g || g.kind !== 'goal' || g.status === 'cancelled') throw Repo.userError('not_found');
+    var raw = String(d.amount === undefined ? '' : d.amount).replace(/[^\d-]/g, '');
+    var amount = DianaUtil.toInt(raw, NaN);
+    if (!isFinite(amount) || !amount) throw Repo.userError('bad_amount');
+    var keptIn = d.kept_in && Svc.accountById(String(d.kept_in)) ? String(d.kept_in) : '';
+    var row = { id: Repo.newId('pl'), kind: 'saving', goal_id: g.id, name: g.name, amount: amount, kept_in: keptIn,
+      start_at: DianaUtil.nowIso(), created_at: DianaUtil.nowIso(), status: 'active', note: Svc.text(d.note || '').slice(0, 200) };
+    Repo.insert('Plans', row);
+    Repo.audit('user', 'plan', row.id, 'saving', null, row);
+    return { data: view() };
+  }
+
+  /** plan.pause { goal_id, paused: bool } — skip this period's amount of a goal */
+  function pause(d) {
+    var g = Repo.findBy('Plans', 'id', String(d && d.goal_id || ''));
+    if (!g || g.kind !== 'goal') throw Repo.userError('not_found');
+    var period = Svc.currentPeriod(DianaUtil.nowIso());
+    Repo.update('Plans', g.id, { paused_period: d.paused ? period.id : '' });
+    return { data: view() };
+  }
+
+  return { view: view, list: list, save: save, remove: remove, saving: saving, pause: pause };
 })();
 
 // ===== recon.gs =====
@@ -3951,7 +4185,14 @@ var Repo = (function () {
 
   function sheet(table) {
     var sh = ss().getSheetByName(table);
-    if (!sh) throw userError('not_setup');
+    if (sh) return sh;
+    // a table added in a later version gets its tab on first use (setup() already ran: Settings exists)
+    if (!DianaSchema.tables[table] || !ss().getSheetByName('Settings')) throw userError('not_setup');
+    var cols = DianaSchema.columnNames(table);
+    sh = ss().insertSheet(table);
+    sh.getRange(1, 1, sh.getMaxRows(), Math.max(cols.length, sh.getMaxColumns())).setNumberFormat('@');
+    sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
+    sh.setFrozenRows(1);
     return sh;
   }
 
@@ -4334,7 +4575,10 @@ function setup() {
       });
     });
   }
-  if (!Repo.all('Categories').length) DianaSchema.seed.categories.forEach(function (c) { Repo.insert('Categories', c); });
+  // seed categories; a category added in a later version (e.g. Home Renovation, Taxes) is added once, by id
+  var haveCats = {};
+  Repo.all('Categories').forEach(function (c) { haveCats[c.id] = true; });
+  DianaSchema.seed.categories.forEach(function (c) { if (!haveCats[c.id]) Repo.insert('Categories', c); });
   if (!Repo.all('KeywordRules').length) DianaSchema.seed.keywordRules.forEach(function (k) { Repo.insert('KeywordRules', k); });
   else {
     // add seed keywords that are missing (e.g. English words added later); existing rules are untouched

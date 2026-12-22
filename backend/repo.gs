@@ -85,7 +85,14 @@ var Repo = (function () {
 
   function sheet(table) {
     var sh = ss().getSheetByName(table);
-    if (!sh) throw userError('not_setup');
+    if (sh) return sh;
+    // a table added in a later version gets its tab on first use (setup() already ran: Settings exists)
+    if (!DianaSchema.tables[table] || !ss().getSheetByName('Settings')) throw userError('not_setup');
+    var cols = DianaSchema.columnNames(table);
+    sh = ss().insertSheet(table);
+    sh.getRange(1, 1, sh.getMaxRows(), Math.max(cols.length, sh.getMaxColumns())).setNumberFormat('@');
+    sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
+    sh.setFrozenRows(1);
     return sh;
   }
 

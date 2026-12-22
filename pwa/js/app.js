@@ -18,13 +18,14 @@ import * as parser from './views/parser.js';
 import * as rules from './views/rules.js';
 import * as insights from './views/insights.js';
 import * as importView from './views/import.js';
+import * as plan from './views/plan.js';
 import { flush, pendingCount } from './outbox.js';
 
 const ROUTES = {
   home: home, tx: txlist, add: add, raw: raw, more: more, accounts: accounts, setup: setup,
-  review: review, budget: budget, health: health, parser: parser, rules: rules, insights: insights, import: importView
+  review: review, budget: budget, health: health, parser: parser, rules: rules, insights: insights, import: importView, plan: plan
 };
-const TABS = { home: 'home', tx: 'tx', review: 'review', budget: 'budget', more: 'more', raw: 'more', accounts: 'more', health: 'more', parser: 'more', rules: 'more', insights: 'home', import: 'more' };
+const TABS = { home: 'home', tx: 'tx', review: 'review', budget: 'budget', more: 'more', raw: 'more', accounts: 'more', health: 'more', parser: 'more', rules: 'more', insights: 'home', import: 'more', plan: 'home' };
 
 const state = {
   boot: null,
