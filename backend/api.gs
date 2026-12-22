@@ -57,6 +57,11 @@ var Api = (function () {
       quick: quickTemplates(sorted, now),
       counts: { raw_failed_7d: rawFailed, raw_total: raws.length },
       budgets: Plan.homeBudgets(period.id),
+      // cash view next to the budget: what is really left after card debt and bills still due before payday
+      safe: DianaSafe.compute({
+        accounts: accounts, period: period, now: now, settings: settings, billPaylater: Svc.billPaylaterIds(), txs: txs,
+        subscriptions: DianaInsights.subscriptions(txs, now, settings, categoriesById())
+      }),
       previous_period_id: DianaPeriod.previousOf(Repo.all('Periods'), period, settings).id,
       settings: settings,
       setup_completed: !!settings.setup_completed_at

@@ -331,3 +331,12 @@ a.pace { display: block; color: var(--muted); }
 /* statement import */
 .spinner { display: inline-block; width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid var(--line); border-top-color: var(--text); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* Safe to spend (Home): the cash view next to the budget */
+.safe-card { display: block; color: inherit; margin-top: 12px; }
+.safe-card .safe-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 4px; }
+.safe-card .label { font-weight: 600; }
+.safe-card .value { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+.safe-card .value.over, .safe-total.over { color: var(--danger); }
+.safe-card .go { color: var(--muted); }
+.safe-total { font-size: 34px; font-weight: 750; letter-spacing: -0.03em; }

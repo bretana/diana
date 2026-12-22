@@ -163,6 +163,7 @@ var Svc = (function () {
   // internet). Paying them from the bank is SPENDING in that category (counted in the budget); the debt side is not tracked.
   var BILL_PAYLATER = { kredivo: { category_id: 'tagihan', name: 'Kredivo payment' } };
   function billFor(accountId) { return BILL_PAYLATER[accountId] || null; }
+  function billPaylaterIds() { var m = {}; Object.keys(BILL_PAYLATER).forEach(function (k) { m[k] = true; }); return m; }
 
   /** The bank out (and, if it came, the pay-later's own "payment received" notice) -> one expense on the bank. */
   function billPayment(out, inn, actor) {
@@ -279,7 +280,7 @@ var Svc = (function () {
     text: text, activeAccounts: activeAccounts, accountById: accountById, categoriesById: categoriesById,
     catCtx: catCtx, templates: templates, parseCtx: parseCtx, fullText: fullText, statusFor: statusFor,
     categorizeParse: categorizeParse, buildFromParse: buildFromParse, insertTx: insertTx, updateTx: updateTx,
-    appendRaw: appendRaw, billFor: billFor, billPayment: billPayment, internalPatch: internalPatch, makeTopup: makeTopup, pairTransfer: pairTransfer,
+    appendRaw: appendRaw, billFor: billFor, billPaylaterIds: billPaylaterIds, billPayment: billPayment, internalPatch: internalPatch, makeTopup: makeTopup, pairTransfer: pairTransfer,
     rememberMerchant: rememberMerchant, slimTx: slimTx, slimRaw: slimRaw,
     periodFor: periodFor, currentPeriod: currentPeriod, repartition: repartition, maybeSalaryStart: maybeSalaryStart,
     budgetCheck: budgetCheck, budgetCheckTxs: budgetCheckTxs

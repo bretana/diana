@@ -2,7 +2,7 @@ import { bar } from './budget.js';
 import { rp, rpShort, esc, relTime } from '../format.js';
 import { errorText } from '../api.js';
 import { cacheGet } from '../store.js';
-import { txRow, txDetail, catMap, skeletonBlock, skeletonList, toast, $ } from '../ui.js';
+import { txRow, txDetail, catMap, skeletonBlock, skeletonList, toast, sheet, $ } from '../ui.js';
 import { pending, flush } from '../outbox.js';
 
 const REFRESH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>';
@@ -27,6 +27,7 @@ export async function render(el, ctx, route) {
       if (t) txDetail(t, b);
     }));
     $('#refreshBtn', el)?.addEventListener('click', () => load(true));
+    $('#safeBtn', el)?.addEventListener('click', (e) => { e.preventDefault(); safeSheet(b); });
   };
 
   const load = async (fresh) => {
@@ -80,6 +81,36 @@ function heroCard(b) {
     <div class="sub">Today ${rpShort(s.today_out)} · This week ${rpShort(s.week_out)}</div>
     <div class="foot" style="margin-top:16px"><span>${days} day${days === 1 ? '' : 's'} to payday</span><a href="#/budget">Set a budget ›</a></div>
   </div>`;
+}
+
+/** Cash view (the budget follows purchase dates; this shows what is really left after card debt and bills). */
+function safeCard(b) {
+  const x = b.safe;
+  if (!x) return '';
+  const minus = [x.debt ? `card debt ${rpShort(x.debt)}` : '', x.bills ? `bills due ${rpShort(x.bills)}` : ''].filter(Boolean).join(' and ');
+  return `<a class="card safe-card" href="#" id="safeBtn">
+    <div class="safe-top"><span class="label">Safe to spend</span>
+      <span class="num value${x.safe < 0 ? ' over' : ''}">${x.safe < 0 ? '−' : ''}${rp(Math.abs(x.safe))}</span></div>
+    <div class="small muted">${minus ? `Cash in your accounts minus ${minus}` : 'Cash in your accounts'}${x.safe > 0 ? ` · about ${rpShort(x.per_day)} a day` : ''}<span class="go"> ›</span></div>
+  </a>`;
+}
+
+function safeSheet(b) {
+  const x = b.safe;
+  const line = (name, amount, sign = '') => `<div class="row"><span class="main"><div class="t1">${esc(name)}</div></span>
+    <span class="num">${sign}${rp(amount)}</span></div>`;
+  const date = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short' }).format(new Date(iso));
+  sheet(`<h3>Safe to spend</h3>
+    <div class="safe-total num${x.safe < 0 ? ' over' : ''}">${x.safe < 0 ? '−' : ''}${rp(Math.abs(x.safe))}</div>
+    <p class="small muted" style="margin:4px 2px 14px">Your budget counts a card purchase in the month you made it. This is your cash: what is left after paying what you owe and the bills still due before payday${x.safe > 0 ? ` (about <b>${rpShort(x.per_day)}</b> a day for ${x.days_left} day${x.days_left === 1 ? '' : 's'})` : ''}.</p>
+    <h2 class="section" style="margin-top:6px">Cash in your accounts <span class="num">${rp(x.cash)}</span></h2>
+    <div class="list">${x.cash_rows.map((r) => line(r.name, r.amount)).join('') || '<div class="row"><span class="main muted">No balances yet</span></div>'}</div>
+    ${x.debt_rows.length ? `<h2 class="section">Card debt still owed <span class="num">−${rp(x.debt)}</span></h2>
+      <div class="list">${x.debt_rows.map((r) => line(r.name, r.amount, '−')).join('')}</div>` : ''}
+    ${x.bill_rows.length ? `<h2 class="section">Bills due before payday <span class="num">−${rp(x.bills)}</span></h2>
+      <div class="list">${x.bill_rows.map((r) => line(r.merchant + ' · ' + date(r.next_at), r.amount, '−')).join('')}</div>` : ''}
+    <p class="small muted" style="margin:14px 2px 0">Only as right as your balances: do the weekly balance check in Accounts. Card purchases appear when you import the card statement.</p>
+    <a class="btn secondary" href="#/accounts" data-close style="margin-top:14px;display:block;text-align:center">Check balances</a>`);
 }
 
 function notices(b, queued) {
@@ -140,6 +171,7 @@ function view(b, error, queued) {
   </div>
   ${error ? `<div class="banner danger" style="margin-top:10px">⚠️ ${esc(error)} · showing data from ${esc(relTime(b.now))}</div>` : ''}
   <div style="margin-top:12px">${heroCard(b)}</div>
+  ${safeCard(b)}
   ${notices(b, queued)}
   <div class="trio">
     <div><div class="label">Spent</div><div class="value num">${rpShort(s.out)}</div></div>
@@ -147,6 +179,7 @@ function view(b, error, queued) {
     ${s.in ? `<div><div class="label">${s.net >= 0 ? 'Saved' : 'Short'}</div><div class="value num" ${s.net < 0 ? 'style="color:var(--danger)"' : ''}>${rpShort(Math.abs(s.net))}</div></div>`
       : `<div><div class="label">Today</div><div class="value num">${rpShort(s.today_out)}</div></div>`}
   </div>
+  ${s.in && b.safe && b.safe.debt_paid ? `<p class="small muted" style="margin:8px 4px 0">${rpShort(b.safe.debt_paid)} of it paid card bills for earlier spending · cash kept <b>${rpShort(s.net - b.safe.debt_paid)}</b></p>` : ''}
   <a class="pace" href="#/insights">At this pace you'll spend about <b>${rpShort(s.projection)}</b> by the end of the period. <span class="link">Insights ›</span></a>
   ${budgetsSection(b, cats)}
   ${topCategories(b, cats)}

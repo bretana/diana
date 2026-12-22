@@ -424,3 +424,36 @@ test('Phase 4: subscriptions = same merchant, amount ±5%, about monthly, at lea
   assert.equal(subs[0].days_until, 3); // 25 Dec
   assert.equal(DianaInsights.subscriptionReminders(subs, 3)[0], '🔁 NETFLIX Rp186,000 is due in 3 days (25 Dec).');
 });
+
+test('Safe to spend: cash − card debt − bills due before payday (card bills and excluded accounts left out)', () => {
+  const { DianaSafe } = core;
+  const period = { start_at: '2026-12-22T00:00:00+07:00', days: 34 };
+  const now = '2026-12-22T16:00:00+07:00';
+  const accounts = [
+    { id: 'bca', name: 'BCA', is_liability: false, active: true, balance: 10000000 },
+    { id: 'gopay', name: 'GoPay', is_liability: false, active: true, balance: 50000 },
+    { id: 'bca_tapres', name: 'BCA Tapres', is_liability: false, active: true, balance: 886804 },
+    { id: 'bca_cc', name: 'BCA Credit Card', is_liability: true, active: true, balance: 2489138 },
+    { id: 'kredivo', name: 'Kredivo', is_liability: true, active: true, balance: 500000 },
+    { id: 'old', name: 'Old', is_liability: false, active: false, balance: 999 }
+  ];
+  const subscriptions = [
+    { merchant: 'Netflix', amount: 186000, next_at: '2026-12-28T10:00:00+07:00', account_id: 'bca' },
+    { merchant: 'Claude', amount: 409875, next_at: '2027-01-05T10:00:00+07:00', account_id: 'bca_cc' }, // on the card
+    { merchant: 'Gym', amount: 300000, next_at: '2027-02-01T10:00:00+07:00', account_id: 'bca' } // after payday
+  ];
+  const x = plain(DianaSafe.compute({ accounts, subscriptions, period, now, settings: { safe_exclude: 'bca_tapres' }, billPaylater: { kredivo: true } }));
+  assert.equal(x.cash, 10050000);
+  assert.equal(x.debt, 2489138);
+  assert.equal(x.bills, 186000);
+  assert.equal(x.safe, 10050000 - 2489138 - 186000);
+  assert.ok(x.per_day > 0 && x.days_left >= 33);
+  assert.deepEqual(x.bill_rows.map(r => r.merchant), ['Netflix']);
+  const txs = [
+    { period_id: 'P2026-12', status: 'confirmed', type: 'transfer_internal', direction: 'in', account_id: 'bca_cc', amount: 4882396 },
+    { period_id: 'P2026-12', status: 'confirmed', type: 'transfer_internal', direction: 'in', account_id: 'gopay', amount: 10000 },
+    { period_id: 'P2026-11', status: 'confirmed', type: 'transfer_internal', direction: 'in', account_id: 'bca_cc', amount: 2000000 }
+  ];
+  const y = plain(DianaSafe.compute({ accounts, subscriptions: [], period: Object.assign({ id: 'P2026-12' }, period), now, settings: {}, billPaylater: { kredivo: true }, txs }));
+  assert.equal(y.debt_paid, 4882396, 'only card payments of this period');
+});

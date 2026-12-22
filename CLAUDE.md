@@ -163,6 +163,11 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   `Svc.billPayment` (map `BILL_PAYLATER` in svc.gs) turns the bank out into "Kredivo payment" and voids Kredivo's own notice
   side; statements read a Kredivo VA payment the same way. The BCA credit card payment stays a transfer (card purchases
   come from card statements). Remaining "Other" rows were categorised from the owner's answers.
+- **Safe to spend (2026-12-22, Web App Version 21, SW v18)**: owner + "senior financial manager" decision: the BUDGET follows the
+  purchase date (card purchases count in the month made); the CASH view is a Home card "Safe to spend" = balances of own accounts
+  − card debt owed − repeating bills due before payday (`core/safe.js`, `bootstrap.safe`). Excluded: settings `safe_exclude`
+  (bca_tapres, locked savings) and pay-later paid as bills (Kredivo). Under "Saved" a note shows card bills paid this period for
+  earlier spending ("cash kept"). Accuracy depends on balances: BCA opening / weekly check, card opening set from myBCA.
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's

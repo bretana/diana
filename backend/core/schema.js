@@ -142,6 +142,7 @@ var DianaSchema = (function () {
     large_oneoff_threshold: '1000000',
     small_spend_threshold: '30000',
     subscription_ignore: 'PAYMENT,SHOPPING,PEMBAYARAN,BELANJA,TRANSFER,TOP UP',
+    safe_exclude: '', // account ids left out of "Safe to spend" (e.g. a locked savings plan)
     hangout_threshold: '300000',
     dedupe_window_sec: '180',
     transfer_pair_window_sec: '600',

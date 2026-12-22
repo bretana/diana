@@ -823,3 +823,9 @@ test('Kredivo notice first, bank second -> still one bill', () => {
   assert.equal(live.length, 1);
   assert.deepEqual([live[0].account_id, live[0].type, live[0].category_id], ['bca', 'expense', 'tagihan']);
 });
+
+test('bootstrap has the Safe to spend numbers', () => {
+  const gas = fresh();
+  const s = gas.call('bootstrap', { fresh: true }).data.safe;
+  assert.ok(s && typeof s.safe === 'number' && Array.isArray(s.cash_rows));
+});
