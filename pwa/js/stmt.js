@@ -153,16 +153,22 @@ async function readImage(file, { onStatus }) {
 }
 
 /**
- * files: FileList/array (one statement; several images = its pages in order).
+ * files: FileList/array. Several PDFs = several statements (each page is stamped with its file number `doc`, the
+ * server reads each statement on its own); several images = the pages of one statement, in order.
  * opts: { onStatus(text), askPassword(retry) → Promise<string|null> }
  */
 export async function readFiles(files, opts) {
   const pages = [];
+  let doc = 0;
   for (const f of files) {
     const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
-    if (isPdf) pages.push(...await readPdf(f, opts));
-    else if (f.type.startsWith('image/') || /\.(png|jpe?g|heic|webp)$/i.test(f.name)) pages.push(...await readImage(f, opts));
+    let got;
+    if (isPdf) got = await readPdf(f, opts);
+    else if (f.type.startsWith('image/') || /\.(png|jpe?g|heic|webp)$/i.test(f.name)) got = await readImage(f, opts);
     else throw Object.assign(new Error('file_type'), { code: 'file_type' });
+    got.forEach((p) => { p.doc = doc; });
+    doc++;
+    pages.push(...got);
   }
   return pages;
 }

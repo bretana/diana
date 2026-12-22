@@ -173,3 +173,23 @@ test('statement import: unknown file → clear error', () => {
   assert.equal(gas.call('statement.preview', { pages: [{ lines: [['hello']] }] }).error, 'statement_unknown');
   assert.equal(gas.call('statement.preview', { pages: [] }).error, 'statement_empty');
 });
+
+test('statement: several card statements picked at once are read one by one (each with its own year)', () => {
+  const later = JSON.parse(JSON.stringify(S.card).replace(/03 NOVEMBER 2026/g, '03 JANUARI 2027').replace(/-OKT/g, '-DES').replace(/03-NOV/g, '03-JAN'));
+  const pages = S.card.map((p) => Object.assign({}, p, { doc: 0 })).concat(later.map((p) => Object.assign({}, p, { doc: 1 })));
+  const r = parse(pages);
+  assert.equal(r.format, 'bca_card');
+  assert.equal(r.statements, 2);
+  assert.equal(r.verified, true, JSON.stringify(r.problems));
+  assert.equal(r.rows.length, S.card.length ? parse(S.card).rows.length * 2 : 0);
+  assert.equal(r.rows[0].date, '2026-10-10');
+  const dec = r.rows.filter((x) => x.date && x.date.startsWith('2026-12'));
+  assert.ok(dec.length >= 5, 'December rows keep the year 2026, not 2025');
+  assert.ok(!r.rows.some((x) => x.date && x.date.startsWith('2025')));
+  assert.equal(r.rows.find((x) => x.merchant === 'Card interest' && x.date.startsWith('2027')).date, '2027-01-03');
+  assert.deepEqual(r.rows.map((x) => x.i), r.rows.map((_, i) => i));
+  assert.equal(new Set(r.rows.map((x) => x.key)).size, r.rows.length);
+  // screenshots (pages of one statement, only the first has the header) are still read together
+  const shots = S.mutasi.map((p, i) => Object.assign({}, p, { doc: i }));
+  assert.equal(parse(shots).format, 'bca_mutasi');
+});

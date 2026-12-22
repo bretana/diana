@@ -439,7 +439,61 @@ var DianaStatement = (function () {
    * Returns { format, bank, account_type, account_no, period:{from,to}, opening, closing, totals, rows, problems, verified, complete }
    * or { format: null } when the document is not a known statement.
    */
+  /**
+   * Several files picked at once (pages carry `doc`, the file number): when every file is a statement of the same
+   * kind on its own, each is read separately (its own dates, totals and year) and the rows are joined. Otherwise
+   * (e.g. screenshots: pages of ONE statement) the pages are read together.
+   */
   function parse(pages, ctx) {
+    var groups = [], byDoc = {};
+    (pages || []).forEach(function (p) {
+      var d = p && p.doc !== undefined ? String(p.doc) : '0';
+      if (!byDoc[d]) { byDoc[d] = []; groups.push(byDoc[d]); }
+      byDoc[d].push(p);
+    });
+    if (groups.length < 2) return parseOne(pages, ctx);
+    var f = detect(groups[0]);
+    if (!f || groups.some(function (g) { return detect(g) !== f; })) return parseOne(pages, ctx);
+    var parts = groups.map(function (g) { return parseOne(g, ctx); });
+    parts.sort(function (a, b) { return String(a.period && a.period.from).localeCompare(String(b.period && b.period.from)); });
+    var first = parts[0], last = parts[parts.length - 1];
+    var res = {};
+    Object.keys(first).forEach(function (k) { res[k] = first[k]; });
+    res.statements = parts.length;
+    res.period = { from: first.period && first.period.from, to: last.period && last.period.to };
+    res.opening = first.opening === undefined ? null : first.opening;
+    res.closing = last.closing === undefined ? null : last.closing;
+    if (last.statement_date) res.statement_date = last.statement_date;
+    res.verified = parts.every(function (x) { return x.verified; });
+    res.complete = parts.every(function (x) { return x.complete; });
+    res.problems = [];
+    res.rows = [];
+    var tot = null;
+    parts.forEach(function (x) {
+      x.problems.forEach(function (pr) { if (res.problems.indexOf(pr) < 0) res.problems.push(pr); });
+      if (x.account_no && first.account_no && x.account_no !== first.account_no && res.problems.indexOf('different_accounts') < 0) res.problems.push('different_accounts');
+      if (x.totals) {
+        tot = tot || {};
+        Object.keys(x.totals).forEach(function (k) { var v = x.totals[k]; tot[k] = typeof v === 'number' ? (tot[k] || 0) + v : (tot[k] === undefined ? v : tot[k]); });
+      }
+      x.rows.forEach(function (r) {
+        var key = r.key;
+        r.i = res.rows.length;
+        // the same date+direction+amount in two statements: keep the keys distinct
+        if (key) {
+          var k = key.replace(/\|\d+$/, ''), n = 1;
+          while (res.rows.some(function (o) { return o.key === k + '|' + n; })) n++;
+          r.key = k + '|' + n;
+        }
+        res.rows.push(r);
+      });
+    });
+    if (tot) res.totals = tot;
+    if (res.problems.indexOf('different_accounts') >= 0) res.verified = false;
+    return res;
+  }
+
+  function parseOne(pages, ctx) {
     ctx = ctx || {};
     var owners = String(ctx.owner_names || '').split(',').map(function (s) { return s.trim().toUpperCase(); }).filter(Boolean);
     var ownerRe = owners.length ? new RegExp('\\b(' + owners.map(function (s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('|') + ')\\b') : null;

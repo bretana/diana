@@ -99,14 +99,14 @@ export async function render(el, ctx) {
         <div class="t2">${esc(r.pending ? 'pending' : day(r.date))}${extra}</div></span>
         <span class="num ${r.direction === 'in' ? 'in' : ''}" style="white-space:nowrap">${sign(r)}</span></div>`;
     let check;
-    if (p.verified) check = `<span class="tag ok" style="margin-left:0">✓ Matches the bank's totals</span> <span class="small muted">${p.opening !== null ? rp(p.opening) + ' → ' : ''}${p.closing !== null ? rp(p.closing) : ''}</span>`;
+    if (p.verified) check = `<span class="tag ok" style="margin-left:0">✓ Matches the bank's totals${p.statements > 1 ? ' (each statement)' : ''}</span> <span class="small muted">${p.opening !== null ? rp(p.opening) + ' → ' : ''}${p.closing !== null ? rp(p.closing) : ''}</span>`;
     else if (p.ocr) check = '<span class="tag warn" style="margin-left:0">Read from a picture</span> <span class="small muted">this export has no balances to check against: glance at the amounts</span>';
     else check = `<span class="tag warn" style="margin-left:0">Totals don't add up</span> <span class="small muted">check the rows before applying (${esc(p.problems.join(', '))})</span>`;
 
     box.innerHTML = `
       <div class="card">
         <div class="t1" style="font-weight:700">${esc(FORMAT_NAMES[p.format] || p.format)}${p.account_no_last4 ? ` ··${esc(p.account_no_last4)}` : ''}</div>
-        <div class="small muted" style="margin:2px 0 8px">${esc(range(p.period))} · ${rows.length} rows</div>
+        <div class="small muted" style="margin:2px 0 8px">${p.statements > 1 ? p.statements + ' statements · ' : ''}${esc(range(p.period))} · ${rows.length} rows</div>
         <div style="margin-bottom:10px">${check}</div>
         <label class="field" style="margin:0"><span>Diana account</span>
           <select class="input" id="acc">${accounts.map((a) => `<option value="${esc(a.id)}" ${a.id === p.account_id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>

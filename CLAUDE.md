@@ -148,6 +148,11 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   Rp887.641 sudah kami terima dan akan diproses …" (read as pending spending). Now: myBCA templates are fixed to account `bca`;
   plain templates still run the type words (card payment → transfer to bca_cc, card side created at once since the card sends no
   notice); `tpl_kredivo_payment_in` (in, transfer_internal, status success) pairs with the bank `out`. Templates may carry `status`.
+- **Several statements in one import + budget drill-down (2026-12-22, Web App Version 18, SW v16)**: the owner picked 3 card
+  statements (Oct/Nov/Dec 2026) at once; they were read as ONE statement, so Nov/Dec rows got the first statement's year (2025).
+  Now each PDF's pages carry `doc` and `DianaStatement.parse` reads every file on its own when each is a statement of the same
+  kind (screenshots of one mutasi are still read together). The 2025-dated rows were moved to 2026 (date + stmt_ref).
+  Budget: tapping a category opens its counted transactions for the period (+ instalment charges note) and "Set a budget".
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's

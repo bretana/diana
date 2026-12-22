@@ -18,6 +18,7 @@ var Statement = (function () {
       var lines = Array.isArray(p && p.lines) ? p.lines.slice(0, MAX_LINES) : [];
       return {
         ocr: !!(p && p.ocr),
+        doc: Math.max(0, Math.min(50, parseInt(p && p.doc, 10) || 0)),
         lines: lines.map(function (l) { return (Array.isArray(l) ? l : []).slice(0, MAX_CELLS).map(function (c) { return String(c === null || c === undefined ? '' : c).slice(0, 200); }); })
       };
     });
@@ -147,7 +148,7 @@ var Statement = (function () {
     return {
       format: pr.format, bank: pr.bank, account_no_last4: String(pr.account_no || '').slice(-4), account_id: p.account.id, account_name: p.account.name,
       period: pr.period, opening: pr.opening === undefined ? null : pr.opening, closing: pr.closing === undefined ? null : pr.closing,
-      totals: pr.totals, verified: !!pr.verified, complete: p.complete, ocr: !!pr.ocr, problems: pr.problems, counts: p.counts,
+      totals: pr.totals, statements: pr.statements || 1, verified: !!pr.verified, complete: p.complete, ocr: !!pr.ocr, problems: pr.problems, counts: p.counts,
       rows: p.items.map(function (it) {
         return {
           i: it.i, date: it.date, pending: it.pending, direction: it.direction, amount: it.amount, merchant: it.merchant, desc: it.desc,
