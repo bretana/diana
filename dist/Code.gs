@@ -1632,6 +1632,8 @@ var DianaSchema = (function () {
     ['lain', 'Other', 'expense', '📦'],
     ['renovasi', 'Home Renovation', 'expense', '🔨'],
     ['pajak', 'Taxes', 'expense', '🧾'],
+    ['sewa', 'Rent', 'expense', '🔑'],
+    ['sedekah', 'Charity', 'expense', '🤲'],
     ['gaji', 'Salary', 'income', '💼'],
     ['freelance', 'Freelance', 'income', '🧑‍💻'],
     ['cashback', 'Cashback', 'income', '🎁'],
@@ -1674,7 +1676,7 @@ var DianaSchema = (function () {
     small_spend_threshold: '30000',
     subscription_ignore: 'PAYMENT,SHOPPING,PEMBAYARAN,BELANJA,TRANSFER,TOP UP',
     safe_exclude: '', // account ids left out of "Safe to spend" (e.g. a locked savings plan)
-    fixed_categories: 'cicilan,keluarga,tagihan,tabungan,pajak,renovasi', // set aside, not in "Left to spend"
+    fixed_categories: 'cicilan,keluarga,tagihan,tabungan,pajak,renovasi,sewa,sedekah', // set aside, not in "Left to spend"
     hangout_threshold: '300000',
     dedupe_window_sec: '180',
     transfer_pair_window_sec: '600',
