@@ -11,7 +11,8 @@ export async function render(el, ctx, route) {
   if (!ctx.boot) { try { await ctx.refresh(false); } catch { /* error shown below */ } }
   el.innerHTML = `<h1 class="page-title">Budget</h1>${skeletonBlock(150)}<div style="height:28px"></div>${skeletonList(5)}`;
   let data = null;
-  let periodId = '';
+  // the chosen period lives in the address (#/budget/P2026-11), so it survives the refresh after an edit
+  let periodId = (route.params && route.params[0]) || '';
   const query = () => (periodId ? { period_id: periodId } : {});
 
   async function load(freshOnly = false) {
@@ -33,7 +34,7 @@ export async function render(el, ctx, route) {
       <h1 class="page-title">Budget</h1>
       <div class="seg">
         <button data-p="" aria-pressed="${isCurrent}">This period</button>
-        <button data-p="${esc(isCurrent ? data.previous.id : data.current_id)}" aria-pressed="${!isCurrent}">${isCurrent ? 'Last period' : 'This period'}</button>
+        <button data-p="${esc(isCurrent ? data.previous.id : p.id)}" aria-pressed="${!isCurrent}">Last period</button>
       </div>
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:baseline">
@@ -52,7 +53,10 @@ export async function render(el, ctx, route) {
       <h2 class="section">${withLimit.length ? 'No budget yet' : 'Categories'}</h2>
       <div class="list">${without.map((r) => row(r, cm)).join('')}</div>`;
 
-    $$('.seg button', el).forEach((b) => b.addEventListener('click', () => { periodId = b.dataset.p; load(); }));
+    $$('.seg button', el).forEach((b) => b.addEventListener('click', () => {
+      const p = b.dataset.p && b.dataset.p !== data.current_id ? b.dataset.p : '';
+      location.hash = p ? `#/budget/${p}` : '#/budget';
+    }));
     $$('[data-cat]', el).forEach((b) => b.addEventListener('click', () => showCategory(data.rows.find((r) => r.category_id === b.dataset.cat), cm, p)));
     const pb = $('#periodBtn', el);
     if (pb) pb.addEventListener('click', (e) => { e.preventDefault(); periodSheet(p); });
@@ -139,12 +143,12 @@ export async function render(el, ctx, route) {
       <div class="btn-row"><button class="btn secondary" data-close>Cancel</button><button class="btn" id="ok">Start new period</button></div>
       ${stored ? `<button class="btn ghost" id="undo" style="margin-top:8px">Undo: go back to the 25th rule (${esc(fullDate(p.start_at))})</button>` : ''}`);
     $('#ok', s.el).addEventListener('click', async () => {
-      try { await call('period.start', { start_at: fromLocalInput($('#at', s.el).value) }); s.close(); periodId = ''; toast('New period started ✓'); await load(true); changed(); }
+      try { await call('period.start', { start_at: fromLocalInput($('#at', s.el).value) }); s.close(); periodId = ''; history.replaceState(null, '', '#/budget'); toast('New period started ✓'); await load(true); changed(); }
       catch (e) { toast(errorText(e)); }
     });
     const u = $('#undo', s.el);
     if (u) u.addEventListener('click', async () => {
-      try { await call('period.reset', { start_at: p.start_at }); s.close(); periodId = ''; toast('Period start removed'); await load(true); changed(); }
+      try { await call('period.reset', { start_at: p.start_at }); s.close(); periodId = ''; history.replaceState(null, '', '#/budget'); toast('Period start removed'); await load(true); changed(); }
       catch (e) { toast(errorText(e)); }
     });
   }

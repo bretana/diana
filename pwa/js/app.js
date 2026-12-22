@@ -1,7 +1,7 @@
 import { isConfigured } from './store.js';
 import { bootstrap, errorText } from './api.js';
 import { hasPin, verifyPin, pinLength, markHidden, shouldRelock, clearHidden, lockoutRemaining } from './pin.js';
-import { $, $$, toast, closeAllSheets } from './ui.js';
+import { $, $$, toast, closeAllSheets, lockedScrollY } from './ui.js';
 import { prefetch, revalidate } from './data.js';
 import { cacheGet } from './store.js';
 import * as home from './views/home.js';
@@ -75,7 +75,7 @@ function currentRoute() {
 }
 
 let renderSeq = 0;
-async function render() {
+async function render({ keepScroll = false } = {}) {
   if (state.locked) return;
   let { name, params } = currentRoute();
   if (!setupDone() && name !== 'setup') { location.replace('#/setup'); return; }
@@ -86,10 +86,17 @@ async function render() {
   $$('a', tabbar).forEach((a) => a.classList.toggle('active', a.dataset.tab === TABS[name]));
   const seq = ++renderSeq;
   closeAllSheets(); // a sheet belongs to the screen that opened it
+  // after an edit the same screen is redrawn: keep where the user was instead of jumping to the top
+  const y = keepScroll ? (lockedScrollY() ?? window.scrollY) : 0;
+  if (keepScroll) appEl.style.minHeight = `${appEl.offsetHeight}px`;
   appEl.innerHTML = '';
-  window.scrollTo(0, 0);
+  window.scrollTo(0, y);
   try {
     await view.render(appEl, ctx, { name, params, isCurrent: () => seq === renderSeq });
+    if (keepScroll && seq === renderSeq) {
+      window.scrollTo(0, y);
+      setTimeout(() => { if (seq === renderSeq) { window.scrollTo(0, y); appEl.style.minHeight = ''; } }, 400);
+    }
   } catch (e) {
     console.error(e);
     appEl.innerHTML = `<div class="empty">Something went wrong: ${errorText(e)}</div>`;
@@ -220,6 +227,6 @@ window.addEventListener('diana:toast', (e) => toast(e.detail));
 // an edit happened (detail sheet, review, parser lab): refresh data, then redraw the screen (Review and Import keep their own state)
 window.addEventListener('diana:changed', async () => {
   try { await Promise.all([ctx.refresh(false), revalidate()]); } catch { /* shown on next render */ }
-  if (!['review', 'import'].includes(currentRoute().name)) render(); // these keep their own state
+  if (!['review', 'import'].includes(currentRoute().name)) render({ keepScroll: true }); // these keep their own state
 });
 start();

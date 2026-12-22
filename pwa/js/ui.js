@@ -38,6 +38,9 @@ function syncScrollLock() {
   }
 }
 
+/** Page scroll position while a sheet has the page frozen (window.scrollY reads 0 then). */
+export function lockedScrollY() { return lockedY; }
+
 /** Remove every sheet at once (route change). */
 export function closeAllSheets() {
   document.querySelectorAll('.sheet-back').forEach((x) => x.remove());
