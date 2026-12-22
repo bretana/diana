@@ -135,7 +135,8 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   owner's). New rows `source: statement` (rows dated before the account's opening date are confirmed, not sent to Review).
   Recorded but not on a COMPLETE statement → Review card "not_on_statement" (Keep it → `stmt_ref: kept` / Remove). Re-importing
   is idempotent (row keys). Screenshots of myBCA's in-app history are NOT a known layout yet (need a real sample).
-  Not yet deployed to the iPhone at the time of writing → see git log.
+  Deployed 2026-12-22: Web App Version 15 (12:36), SW v14 on GitHub Pages. Tested locally with the owner's 3 real files
+  (savings + card verified to the rupiah, mutasi 28/28 rows read, 1 overlapping amount typed). Waiting for the owner's use.
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's
