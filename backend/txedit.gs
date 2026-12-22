@@ -363,11 +363,36 @@ var TxEdit = (function () {
 
   /** Re-run raws that have no transaction (one by id, or all with a status, default 'failed'). */
   function rawReparse(d) {
+    if (d.id && d.force) return rawReread(String(d.id));
     var E = Capture.env();
     var rows = d.id ? [Repo.findBy('RawNotifications', 'id', String(d.id))].filter(Boolean)
       : Repo.all('RawNotifications').filter(function (r) { return r.parse_status === (d.status || 'failed') && !r.transaction_id; });
     rows.sort(function (a, b) { return DianaUtil.ms(a.received_at) - DianaUtil.ms(b.received_at); });
     var out = rows.map(function (r) { return { id: r.id, before: r.parse_status, after: Capture.reparse(r, E) }; });
+    return { data: { count: out.length, items: out } };
+  }
+
+  /**
+   * Read a notification again from scratch (e.g. a template was added after it arrived): the transaction it
+   * created is voided and every notice linked to it is parsed again, oldest first (so cross-app copies merge).
+   * Refused when the owner already edited that transaction by hand or it is part of a pair/statement.
+   */
+  function rawReread(id) {
+    var raw = Repo.findBy('RawNotifications', 'id', id);
+    if (!raw) throw Repo.userError('not_found');
+    var linked = [raw];
+    if (raw.transaction_id) {
+      var t = Repo.findBy('Transactions', 'id', String(raw.transaction_id));
+      if (t && t.status !== 'void') {
+        if (t.source !== 'notification' || t.linked_id || t.stmt_ref || t.category_source === 'user') throw Repo.userError('reread_edited');
+        Svc.updateTx(t.id, { status: 'void', note: [t.note, 'Re-read from the notification'].filter(Boolean).join(' · ') }, 'user', 'raw_reread');
+      }
+      linked = Repo.all('RawNotifications').filter(function (r) { return String(r.transaction_id) === String(raw.transaction_id); });
+    }
+    linked.sort(function (a, b) { return DianaUtil.ms(a.received_at) - DianaUtil.ms(b.received_at); });
+    linked.forEach(function (r) { Repo.update('RawNotifications', r.id, { transaction_id: '', parse_status: 'failed' }); r.transaction_id = ''; });
+    var E = Capture.env();
+    var out = linked.map(function (r) { return { id: r.id, before: 'reread', after: Capture.reparse(r, E) }; });
     return { data: { count: out.length, items: out } };
   }
 

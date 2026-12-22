@@ -26,6 +26,20 @@ var DianaTemplates = (function () {
       priority: 10, active: true, sample_text: 'Financial Diary: Pengeluaran sebesar IDR 50,000.00 di kategori Pembayaran.'
     },
     {
+      // myBCA (22 Dec 2026): "You received IDR 30,540,592.00 from ****IVO ****NCE *N at Account Transfer category."
+      id: 'tpl_mybca_received', source_app: 'myBCA', name: 'myBCA Financial Diary (received)',
+      match_regex: 'You received IDR\\s?([0-9][0-9.,]*)(?: from (.+?))?(?: at (.+?)(?: category)?)?\\.?\\s*$',
+      field_map_json: { amount: 1, merchant: 2, bank_category: 3 }, direction: 'in', type_hint: '', account_id: '',
+      priority: 10, active: true, sample_text: 'You received IDR 30,540,592.00 from ****IVO ****NCE *N at Account Transfer category.'
+    },
+    {
+      // mBCA (22 Dec 2026): "Financial Diary: Pemasukan sebesar IDR 30,540,592.00 dari ****IVO ****NCE *N di kategori Transfer Rekening."
+      id: 'tpl_mbca_pemasukan', source_app: 'mBCA,BCA mobile', name: 'mBCA Financial Diary (pemasukan)',
+      match_regex: 'Pemasukan sebesar IDR\\s?([0-9][0-9.,]*)(?: dari (.+?))? di kategori (.+?)\\.?\\s*$',
+      field_map_json: { amount: 1, merchant: 2, bank_category: 3 }, direction: 'in', type_hint: '', account_id: 'bca',
+      priority: 10, active: true, sample_text: 'Financial Diary: Pemasukan sebesar IDR 30,540,592.00 dari ****IVO ****NCE *N di kategori Transfer Rekening.'
+    },
+    {
       // OVO: "Rp1.000 telah dipotong dari OVO Cash untuk biaya top up dari Bank BCA"
       id: 'tpl_ovo_topup_fee', source_app: 'OVO', name: 'OVO top-up fee',
       match_regex: 'Rp\\s?([0-9][0-9.,]*) telah dipotong dari OVO Cash untuk biaya top up dari Bank (\\w+)',

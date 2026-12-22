@@ -219,6 +219,23 @@ test('templates: amounts as banks write them', () => {
   assert.equal(r.template_id, 'tpl_mybca_spent');
 });
 
+test('templates: BCA incoming money (real texts, 22 Dec 2026) is "in", not spending', () => {
+  const { DianaTemplates } = core;
+  const opts = Object.assign({ templates: DianaTemplates.effective([]) }, ctx);
+  const my = plain(DianaParse.parse({ source_app: 'myBCA', title: 'Financial Diary', body: 'You received IDR 30,540,592.00 from ****IVO ****NCE *N at Account Transfer category.' }, opts));
+  assert.equal(my.template_id, 'tpl_mybca_received');
+  assert.equal(my.direction, 'in');
+  assert.equal(my.amount, 30540592);
+  assert.equal(my.type_hint, 'income');
+  assert.equal(my.merchant_raw, '****IVO ****NCE *N');
+  assert.equal(my.bank_category, 'Account Transfer');
+  const mb = plain(DianaParse.parse({ source_app: 'BCA mobile', title: 'BCA mobile', body: 'Financial Diary: Pemasukan sebesar IDR 30,540,592.00 dari ****IVO ****NCE *N di kategori Transfer Rekening.' }, opts));
+  assert.equal(mb.template_id, 'tpl_mbca_pemasukan');
+  assert.equal(mb.direction, 'in');
+  assert.equal(mb.amount, 30540592);
+  assert.equal(mb.bank_category, 'Transfer Rekening');
+});
+
 test('context: service, merchant and category from the text', () => {
   const { DianaMatch } = core;
   assert.deepEqual(plain(DianaMatch.contextInfo('Gojek', F.F6.body)), { service: 'GoFood', merchant: 'Warung Bu Sri', category_id: 'makan' });

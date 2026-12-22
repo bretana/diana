@@ -756,3 +756,33 @@ test('Phase 4: the digest reminds a subscription 3 days before it is due', () =>
   const text = gas.call('digest', {}).notify || '';
   if (subs[0].days_until === 3) assert.ok(text.includes('Netflix Rp186,000 is due in 3 days'), text);
 });
+
+test('real BCA incoming transfer (22 Dec): recorded once as money in; an old wrong row is fixed by re-reading it', () => {
+  const gas = fresh();
+  const MY = { source_app: 'myBCA', title: 'Financial Diary', body: 'You received IDR 30,540,592.00 from ****IVO ****NCE *N at Account Transfer category.' };
+  const MB = { source_app: 'BCA mobile', title: 'BCA mobile', body: 'Financial Diary: Pemasukan sebesar IDR 30,540,592.00 dari ****IVO ****NCE *N di kategori Transfer Rekening.' };
+  // what happened before the templates existed: switch them off and capture
+  for (const id of ['tpl_mybca_received', 'tpl_mbca_pemasukan']) {
+    const r = gas.call('template.upsert', { id, source_app: 'x', name: id, match_regex: 'x([0-9]+)', field_map_json: { amount: 1 }, direction: 'in', active: false });
+    assert.equal(r.ok, true, JSON.stringify(r));
+  }
+  const first = cap(gas, 0, MB);
+  assert.equal(first.ok, true);
+  cap(gas, 0, MY);
+  let live = txs(gas).filter(t => t.status !== 'void');
+  assert.equal(live.length, 1);
+  assert.equal(live[0].direction, 'out');                     // the bug
+  // templates on again and re-read the notice
+  for (const b of gas.g.DianaTemplates.BUILTINS.filter(t => /received|pemasukan/.test(t.id))) {
+    assert.equal(gas.call('template.upsert', Object.assign({}, b, { active: true })).ok, true);
+  }
+  const rr = gas.call('raw.reparse', { id: first.data.raw_id, force: true });
+  assert.equal(rr.ok, true, JSON.stringify(rr));
+  assert.deepEqual(rr.data.items.map(i => i.after), ['parsed', 'duplicate']);
+  assert.equal(gas.call('raw.reparse', { id: first.data.raw_id, force: true }).ok, true); // twice is harmless
+  live = txs(gas).filter(t => t.status !== 'void');
+  assert.equal(live.length, 1);
+  assert.equal(live[0].direction, 'in');
+  assert.equal(live[0].amount, 30540592);
+  assert.equal(live[0].type, 'income');
+});

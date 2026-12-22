@@ -137,6 +137,11 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   is idempotent (row keys). Screenshots of myBCA's in-app history are NOT a known layout yet (need a real sample).
   Deployed 2026-12-22: Web App Version 15 (12:36), SW v14 on GitHub Pages. Tested locally with the owner's 3 real files
   (savings + card verified to the rupiah, mutasi 28/28 rows read, 1 overlapping amount typed). Waiting for the owner's use.
+- **BCA incoming money fix (2026-12-22, Web App Version 16, SW v15)**: the first real incoming BCA notices (Rp30,540,592,
+  myBCA "You received IDR … from … at Account Transfer category." / mBCA "Pemasukan sebesar IDR … dari … di kategori Transfer
+  Rekening.") had no template; the generic parser read them as `out` (spending). Added `tpl_mybca_received` / `tpl_mbca_pemasukan`
+  (direction in). Raw Inbox → "Read again" (`raw.reparse {id, force:true}`) voids the tx a notice made and re-parses all its
+  notices (refused if the owner edited it / linked / statement-matched). The 30.5M row was fixed this way.
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's

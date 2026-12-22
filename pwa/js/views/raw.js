@@ -72,18 +72,21 @@ export async function render(el, ctx, route) {
       ${r.subtitle ? `<div class="small muted" style="margin-top:8px">Subtitle</div><pre class="raw">${esc(r.subtitle)}</pre>` : ''}
       <div class="small muted" style="margin-top:8px">Body</div><pre class="raw">${esc(r.body)}</pre>
       <details style="margin-top:10px"><summary class="small muted">Parser result (JSON)</summary><pre class="raw">${esc(JSON.stringify(pr, null, 2))}</pre></details>
-      <div class="btn-row">${r.transaction_id ? '' : '<button class="btn secondary" id="rp">Re-parse</button>'}<button class="btn secondary" id="tpl">Make template</button></div>
+      <div class="btn-row">${r.transaction_id ? '<button class="btn secondary" id="rr">Read again</button>' : '<button class="btn secondary" id="rp">Re-parse</button>'}<button class="btn secondary" id="tpl">Make template</button></div>
+      ${r.transaction_id ? '<p class="small muted">Read again: replaces the transaction it made (wrong amount or in/out) with a fresh reading. Not for transactions you already edited.</p>' : ''}
       <div class="btn-row"><button class="btn secondary" data-close>Close</button></div>`);
     $('#tpl', s.el).addEventListener('click', () => {
       sessionStorage.setItem('diana.parserDraft', JSON.stringify({ source_app: r.source_app, body: [r.title, r.body].filter(Boolean).join('\n') }));
       s.close();
       location.hash = '#/parser';
     });
-    const rp = $('#rp', s.el);
-    if (rp) rp.addEventListener('click', async () => {
-      try { const res = await api('raw.reparse', { id: r.id }); s.close(); changed('Now: ' + (res.items[0]?.after || '?')); load(); }
-      catch (e) { toast(errorText(e)); }
-    });
+    for (const [sel, force] of [['#rp', false], ['#rr', true]]) {
+      const b = $(sel, s.el);
+      if (b) b.addEventListener('click', async () => {
+        try { const res = await api('raw.reparse', { id: r.id, force }); s.close(); changed('Now: ' + (res.items[0]?.after || '?')); load(); }
+        catch (e) { toast(errorText(e)); }
+      });
+    }
   });
 
   paintChips();
