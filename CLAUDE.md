@@ -158,6 +158,11 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   portfolio report); Nov BCA e-statement (105 rows) and myBCA mutasi 16–22 Dec (23 new, 5 matched) imported into the Sheet.
   Bug fixed: a transfer paired with a fee (BCA 11,000 → GoPay 10,000) kept the out at 11,000 AND added a 1,000 fee (bank −12,000).
   Now `pairTransfer` lowers the out to what arrived; statement matching adds a linked "Transfer fee" back to its transfer.
+- **Kredivo = bills (2026-12-22, Web App Version 20)**: owner: Kredivo is only used for water, electricity and internet, so
+  paying Kredivo from the bank is an EXPENSE in Bills & Utilities (`tagihan`, counted in the budget), not a transfer.
+  `Svc.billPayment` (map `BILL_PAYLATER` in svc.gs) turns the bank out into "Kredivo payment" and voids Kredivo's own notice
+  side; statements read a Kredivo VA payment the same way. The BCA credit card payment stays a transfer (card purchases
+  come from card statements). Remaining "Other" rows were categorised from the owner's answers.
 
 ## Next steps
 Follow part D (`docs/shortcuts-guide.md`, iOS Shortcuts). This needs the owner's

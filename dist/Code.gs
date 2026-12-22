@@ -1667,7 +1667,7 @@ var DianaStatement = (function () {
     if ((m = /FTFVA\/[^/]*\/\s*([A-Z][A-Z0-9 .&]*?)\s*(?:-|\d{6,}|$)/.exec(d))) {
       var biller = m[1].trim();
       var wallet = WALLETS[biller] || WALLETS[biller.split(' ')[0]];
-      if (wallet === 'kredivo') return r('own', 'transfer_internal', 'Kredivo payment', { to_account: 'kredivo' });
+      if (wallet === 'kredivo') return r('expense', 'expense', 'Kredivo payment', { category_id: 'tagihan' }); // owner: Kredivo = bills
       if (wallet) return r('wallet', 'transfer_internal', 'Top-up to ' + (wallet === 'gopay' ? 'GoPay' : biller), { to_account: wallet });
       return r('expense', 'expense', biller);
     }
@@ -3116,7 +3116,17 @@ var Capture = (function () {
     }
 
     var pair = DianaMatch.transferPair(tx, txs, E.pairMs);
-    if (pair) { Svc.pairTransfer(tx, pair.tx, pair.fee, 'system'); return; }
+    if (pair) {
+      var bill = Svc.billPayment(tx.direction === 'out' ? tx : pair.tx, tx.direction === 'out' ? pair.tx : tx, 'system');
+      if (bill) { raw.transaction_id = bill.id; return; }
+      Svc.pairTransfer(tx, pair.tx, pair.fee, 'system');
+      return;
+    }
+    // the bank text itself names the pay-later (e.g. "… Kredivo"): a bill even before / without Kredivo's notice
+    if (tx.direction === 'out' && tx.type === 'transfer_internal' && !tx.linked_id && Svc.billFor(result.counterpart_hint)) {
+      Svc.billPayment(tx, { id: tx.id, account_id: result.counterpart_hint, direction: 'in', raw_ids: '' }, 'system');
+      return;
+    }
 
     // paying the credit card from the bank: the card sends no notice of its own, so record the card side now
     var to = result.counterpart_hint && accounts.filter(function (a) { return a.id === result.counterpart_hint; })[0];
@@ -4764,6 +4774,30 @@ var Svc = (function () {
     return ids.join(',');
   }
 
+  // Pay-later accounts the owner treats as a bill (owner, 22 Dec 2026: Kredivo is only used for water, electricity and
+  // internet). Paying them from the bank is SPENDING in that category (counted in the budget); the debt side is not tracked.
+  var BILL_PAYLATER = { kredivo: { category_id: 'tagihan', name: 'Kredivo payment' } };
+  function billFor(accountId) { return BILL_PAYLATER[accountId] || null; }
+
+  /** The bank out (and, if it came, the pay-later's own "payment received" notice) -> one expense on the bank. */
+  function billPayment(out, inn, actor) {
+    var bill = inn ? billFor(inn.account_id) : null;
+    if (!bill || out.direction !== 'out' || (inn && inn.direction !== 'in')) return null;
+    var ids = DianaUtil.splitList(out.raw_ids);
+    if (inn) DianaUtil.splitList(inn.raw_ids).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+    var after = updateTx(out.id, {
+      type: 'expense', category_id: bill.category_id, category_source: 'default', confidence: 1, linked_id: '',
+      merchant_raw: bill.name, merchant_norm: DianaUtil.normalizeMerchant(bill.name),
+      status: out.status === 'pending' ? 'pending' : 'confirmed', raw_ids: ids.join(',')
+    }, actor, 'bill_payment');
+    if (inn && inn.id !== out.id) {
+      updateTx(inn.id, { status: 'void', linked_id: out.id, note: 'Counted as a bill: ' + bill.name + ' (' + out.account_id + ')' }, actor, 'bill_payment');
+      Repo.all('RawNotifications').filter(function (r) { return r.transaction_id === inn.id; })
+        .forEach(function (r) { Repo.update('RawNotifications', r.id, { transaction_id: out.id }); });
+    }
+    return after;
+  }
+
   var INTERNAL = { type: 'transfer_internal', category_id: 'transfer_internal', category_source: 'default', confidence: 1 };
   function internalPatch(extra) {
     var p = {};
@@ -4860,7 +4894,7 @@ var Svc = (function () {
     text: text, activeAccounts: activeAccounts, accountById: accountById, categoriesById: categoriesById,
     catCtx: catCtx, templates: templates, parseCtx: parseCtx, fullText: fullText, statusFor: statusFor,
     categorizeParse: categorizeParse, buildFromParse: buildFromParse, insertTx: insertTx, updateTx: updateTx,
-    appendRaw: appendRaw, internalPatch: internalPatch, makeTopup: makeTopup, pairTransfer: pairTransfer,
+    appendRaw: appendRaw, billFor: billFor, billPayment: billPayment, internalPatch: internalPatch, makeTopup: makeTopup, pairTransfer: pairTransfer,
     rememberMerchant: rememberMerchant, slimTx: slimTx, slimRaw: slimRaw,
     periodFor: periodFor, currentPeriod: currentPeriod, repartition: repartition, maybeSalaryStart: maybeSalaryStart,
     budgetCheck: budgetCheck, budgetCheckTxs: budgetCheckTxs

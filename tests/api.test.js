@@ -373,7 +373,7 @@ test('8.4: same app, different text, same amount within 3 min -> possible_duplic
   assert.equal(txs(gas).find(t => t.id === dup.linked_id).raw_ids.split(',').length, 1);
 });
 
-test('F8, F9 ignored; F12 salary; F13 Kredivo expense; F14 bill payment internal; F15 refund', () => {
+test('F8, F9 ignored; F12 salary; F13 Kredivo expense; F14 Kredivo payment = bill; F15 refund', () => {
   const gas = fresh();
   gas.call('settings.update', { values: { salary_min_amount: '5000000' } });
   assert.equal(cap(gas, 0, F.F8).data.parse_status, 'ignored');
@@ -382,7 +382,7 @@ test('F8, F9 ignored; F12 salary; F13 Kredivo expense; F14 bill payment internal
   const by = Object.fromEntries(txs(gas).map(t => [t.amount + ':' + t.account_id, t]));
   assert.equal(by['8500000:bca'].category_id, 'gaji');
   assert.equal(by['3000000:kredivo'].type, 'expense');
-  assert.equal(by['1050000:bca'].type, 'transfer_internal');
+  assert.deepEqual([by['1050000:bca'].type, by['1050000:bca'].category_id], ['expense', 'tagihan']); // owner: Kredivo = bills
   assert.equal(by['45000:dana'].type, 'refund');
 });
 
@@ -802,14 +802,24 @@ test('real BCA credit card payment (22 Dec): myBCA + mBCA = one transfer from BC
   assert.equal(out.merchant_raw, 'Card payment to BCA Credit Card');
 });
 
-test('real Kredivo repayment from BCA (22 Dec): bank out + Kredivo notice = one transfer pair', () => {
+test('real Kredivo repayment from BCA (22 Dec): bank out + Kredivo notice = ONE bill (Bills & Utilities, in the budget)', () => {
   const gas = fresh();
   cap(gas, 0, { source_app: 'myBCA', title: 'Financial Diary', body: 'You spent IDR 887,641.00 at Payment.' });
   cap(gas, 0, { source_app: 'mBCA', title: 'BCA mobile', body: 'Financial Diary: Pengeluaran sebesar IDR 887,641.00 di kategori Pembayaran.' });
   cap(gas, 0, { source_app: 'Kredivo', title: 'Terima kasih telah membayar', body: 'Pembayaranmu sejumlah Rp887.641 sudah kami terima dan akan diproses dalam waktu 3 jam ke depan ya.' });
   const live = txs(gas).filter(t => t.status !== 'void');
-  assert.equal(live.length, 2, JSON.stringify(live.map(t => [t.account_id, t.direction, t.type])));
-  const out = live.find(t => t.account_id === 'bca'), inn = live.find(t => t.account_id === 'kredivo');
-  assert.deepEqual([out.type, inn.type, inn.direction], ['transfer_internal', 'transfer_internal', 'in']);
-  assert.equal(out.linked_id, inn.id);
+  assert.equal(live.length, 1, JSON.stringify(live.map(t => [t.account_id, t.direction, t.type])));
+  const out = live[0];
+  assert.deepEqual([out.account_id, out.type, out.category_id, out.amount, out.status], ['bca', 'expense', 'tagihan', 887641, 'confirmed']);
+  assert.equal(out.merchant_raw, 'Kredivo payment');
+  assert.equal(gas.call('bootstrap', { fresh: true }).data.summary.out, 887641);
+});
+
+test('Kredivo notice first, bank second -> still one bill', () => {
+  const gas = fresh();
+  cap(gas, 0, { source_app: 'Kredivo', title: 'Terima kasih telah membayar', body: 'Pembayaranmu sejumlah Rp887.641 sudah kami terima dan akan diproses dalam waktu 3 jam ke depan ya.' });
+  cap(gas, 0, { source_app: 'mBCA', title: 'BCA mobile', body: 'Financial Diary: Pengeluaran sebesar IDR 887,641.00 di kategori Pembayaran.' });
+  const live = txs(gas).filter(t => t.status !== 'void');
+  assert.equal(live.length, 1);
+  assert.deepEqual([live[0].account_id, live[0].type, live[0].category_id], ['bca', 'expense', 'tagihan']);
 });

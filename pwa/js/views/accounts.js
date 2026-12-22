@@ -48,7 +48,7 @@ export async function render(el, ctx, route) {
         <div class="t1">${esc(p.parent?.merchant_raw || 'Instalment')}</div>
         <div class="t2">${esc(accName(p.account_id))} · ${p.months} × ${rp(p.monthly_amount)} · ${p.months_left} left</div></span>
         <span class="amt num">${rp(p.remaining)}</span></button>`).join('')}</div>` : ''}
-      <p class="small muted" style="margin:14px 2px">Debts: a credit card or Kredivo purchase adds to the debt; paying the bill is a transfer from the account you paid with.</p>
+      <p class="small muted" style="margin:14px 2px">Credit card: a purchase adds to the debt; paying the bill is a transfer from the account you paid with. Kredivo: paying it counts as spending in Bills &amp; Utilities (water, electricity, internet).</p>
       <div style="margin-top:8px"><button class="btn secondary" id="edit">Edit opening balances</button></div>`;
 
     $$('[data-acc]', el).forEach((b) => b.addEventListener('click', () => checkFlow([data.accounts.find((a) => a.id === b.dataset.acc)])));

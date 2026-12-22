@@ -111,7 +111,7 @@ var DianaStatement = (function () {
     if ((m = /FTFVA\/[^/]*\/\s*([A-Z][A-Z0-9 .&]*?)\s*(?:-|\d{6,}|$)/.exec(d))) {
       var biller = m[1].trim();
       var wallet = WALLETS[biller] || WALLETS[biller.split(' ')[0]];
-      if (wallet === 'kredivo') return r('own', 'transfer_internal', 'Kredivo payment', { to_account: 'kredivo' });
+      if (wallet === 'kredivo') return r('expense', 'expense', 'Kredivo payment', { category_id: 'tagihan' }); // owner: Kredivo = bills
       if (wallet) return r('wallet', 'transfer_internal', 'Top-up to ' + (wallet === 'gopay' ? 'GoPay' : biller), { to_account: wallet });
       return r('expense', 'expense', biller);
     }

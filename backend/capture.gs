@@ -250,7 +250,17 @@ var Capture = (function () {
     }
 
     var pair = DianaMatch.transferPair(tx, txs, E.pairMs);
-    if (pair) { Svc.pairTransfer(tx, pair.tx, pair.fee, 'system'); return; }
+    if (pair) {
+      var bill = Svc.billPayment(tx.direction === 'out' ? tx : pair.tx, tx.direction === 'out' ? pair.tx : tx, 'system');
+      if (bill) { raw.transaction_id = bill.id; return; }
+      Svc.pairTransfer(tx, pair.tx, pair.fee, 'system');
+      return;
+    }
+    // the bank text itself names the pay-later (e.g. "… Kredivo"): a bill even before / without Kredivo's notice
+    if (tx.direction === 'out' && tx.type === 'transfer_internal' && !tx.linked_id && Svc.billFor(result.counterpart_hint)) {
+      Svc.billPayment(tx, { id: tx.id, account_id: result.counterpart_hint, direction: 'in', raw_ids: '' }, 'system');
+      return;
+    }
 
     // paying the credit card from the bank: the card sends no notice of its own, so record the card side now
     var to = result.counterpart_hint && accounts.filter(function (a) { return a.id === result.counterpart_hint; })[0];
