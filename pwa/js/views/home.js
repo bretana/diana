@@ -276,7 +276,8 @@ function view(b, error, queued) {
   return `
   <div class="topbar">
     <span class="period-chip"><b>${esc(p.label)}</b> · day ${p.progress.day} of ${p.days}</span>
-    <button class="icon-btn spin-when-syncing" id="refreshBtn" aria-label="Refresh">${REFRESH_ICON}</button>
+    <span class="topbar-btns"><a class="icon-btn help-btn" href="#/help/home" aria-label="How it works">?</a>
+    <button class="icon-btn spin-when-syncing" id="refreshBtn" aria-label="Refresh">${REFRESH_ICON}</button></span>
   </div>
   ${error ? `<div class="banner danger" style="margin-top:10px">⚠️ ${esc(error)} · showing data from ${esc(relTime(b.now))}</div>` : ''}
   <div style="margin-top:12px">${heroCard(b)}</div>

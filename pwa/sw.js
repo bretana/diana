@@ -1,12 +1,12 @@
 /* Diana service worker: cache app shell agar bisa dibuka offline.
  * API requests (script.google.com) are not touched; offline writes are queued by js/outbox.js. */
-const VERSION = 'diana-shell-v27';
+const VERSION = 'diana-shell-v28';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/api.js', 'js/store.js', 'js/pin.js', 'js/ui.js', 'js/format.js',
   'js/views/home.js', 'js/views/txlist.js', 'js/views/add.js', 'js/views/raw.js', 'js/views/more.js',
   'js/views/accounts.js', 'js/views/setup.js', 'js/data.js', 'js/views/budget.js', 'js/views/health.js', 'js/views/checklist.js',
-  'js/views/review.js', 'js/views/parser.js', 'js/views/rules.js', 'js/views/insights.js', 'js/outbox.js', 'js/views/import.js', 'js/stmt.js', 'js/views/plan.js',
+  'js/views/review.js', 'js/views/parser.js', 'js/views/rules.js', 'js/views/insights.js', 'js/outbox.js', 'js/views/import.js', 'js/stmt.js', 'js/views/plan.js', 'js/views/help.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'
 ];
 

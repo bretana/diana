@@ -11,6 +11,7 @@ export async function render(el, ctx) {
   el.innerHTML = `
     <h1 class="page-title">More</h1>
     <div class="list">
+      <a class="row" href="#/help"><span class="ic">💡</span><span class="main"><div class="t1">How it works</div><div class="t2">What each number means, your routine, all features</div></span><span class="muted">›</span></a>
       <a class="row" href="#/plan"><span class="ic">🎯</span><span class="main"><div class="t1">Plan</div><div class="t2">Coming payments & savings goals</div></span><span class="muted">›</span></a>
       <a class="row" href="#/insights"><span class="ic">📊</span><span class="main"><div class="t1">Insights</div><div class="t2">Pace, habits, subscriptions, fees</div></span><span class="muted">›</span></a>
       <a class="row" href="#/accounts"><span class="ic">🏦</span><span class="main"><div class="t1">Accounts & balances</div><div class="t2">Weekly balance check, debts, instalments</div></span><span class="muted">›</span></a>
