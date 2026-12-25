@@ -500,3 +500,16 @@ test('Morning notification: Home numbers, per day capped by Safe to spend', () =
   assert.match(M(Object.assign({}, base, { budgets: [{ category_id: 'makan', limit: 100, used: 300 }], safe: { safe: 9 } })), /used up \(Rp200 over\)/);
   assert.match(M({ period: { progress: { remaining: 1 } }, budgets: [], safe: { safe: 500000 } }), /Safe to spend Rp500K \(about Rp500K a day\) · 1 day to payday/);
 });
+
+test('Salary rule: money in >= 23M from the 20th to the 25th (Jakarta) is Salary without a keyword', () => {
+  const settings = Object.assign({}, DianaSchema.seed.settings);
+  const c = (amount, at, extra) => DianaCategorize.categorize(Object.assign({ type: 'income', direction: 'in', amount, occurred_at: at, merchant_norm: 'PT SOMEBODY', text: 'You received IDR' }, extra || {}), { settings }).category_id;
+  assert.equal(c(30540592, '2026-12-22T16:00:00+07:00'), 'gaji');
+  assert.equal(c(23000000, '2027-01-20T00:05:00+07:00'), 'gaji');
+  assert.equal(c(23000000, '2027-01-25T23:00:00+07:00'), 'gaji');      // 25th included
+  assert.notEqual(c(22999999, '2027-01-22T10:00:00+07:00'), 'gaji');   // below 23M
+  assert.notEqual(c(30000000, '2027-01-19T23:59:00+07:00'), 'gaji');   // before the 20th
+  assert.notEqual(c(30000000, '2027-01-26T00:01:00+07:00'), 'gaji');   // after the 25th
+  assert.notEqual(c(30000000, '2027-01-22T10:00:00+07:00', { liability: true }), 'gaji'); // card refund
+  assert.notEqual(c(30000000, '2027-01-22T10:00:00+07:00', { type: 'transfer_internal' }), 'gaji');
+});

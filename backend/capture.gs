@@ -164,7 +164,7 @@ var Capture = (function () {
     if (result.status === 'success') {
       var pend = DianaMatch.pendingFor(cand, txs, E.pendingMs);
       if (pend) {
-        var cat = Svc.categorizeParse(result, input, E.settings);
+        var cat = Svc.categorizeParse(result, input, E.settings, pend.occurred_at);
         Svc.updateTx(pend.id, {
           status: Svc.statusFor(cat.confidence), category_id: cat.category_id, category_source: cat.category_source,
           confidence: cat.confidence, raw_ids: Svc.appendRaw(pend, raw.id)

@@ -896,3 +896,15 @@ test('raw.ignore: an ad with an amount leaves Failed (and the Home warning); opt
   const parsed = gas.call('raw.list', { status: 'parsed' }).data.items[0];
   assert.equal(gas.call('raw.ignore', { id: parsed.id }).error, 'raw_has_tx');
 });
+
+test('Salary rule end to end: BCA "You received" >= 23M on the 22nd → Salary and a new period starts that day', () => {
+  const gas = fresh();
+  const at = '2026-11-22T16:00:00+07:00';
+  const r = gas.post({ key: gas.key, action: 'capture', data: JSON.stringify({ source_app: 'myBCA', title: 'Financial Diary',
+    body: 'You received IDR 30,540,592.00 from PT EMPLOYER at Account Transfer category.', received_at: at }) });
+  assert.equal(r.ok, true);
+  const t = gas.call('tx.list', {}).data.items.find(x => x.amount === 30540592);
+  assert.equal(t.category_id, 'gaji');
+  assert.equal(t.direction, 'in');
+  assert.equal(t.period_id, 'P2026-11');
+});

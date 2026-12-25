@@ -41,16 +41,18 @@ var Svc = (function () {
     return confidence >= 0.7 ? 'confirmed' : 'needs_review';
   }
 
-  function categorizeParse(result, input, settings) {
+  function categorizeParse(result, input, settings, occurredAt) {
+    var acc = accountById(result.account_id);
     return DianaCategorize.categorize({
       type: result.type_hint, direction: result.direction, amount: result.amount,
+      occurred_at: occurredAt || '', liability: !!(acc && acc.is_liability),
       merchant_norm: DianaUtil.normalizeMerchant(result.merchant_raw),
       text: fullText(input) + ' ' + (result.bank_category || '')
     }, catCtx(settings));
   }
 
   function buildFromParse(result, input, rawId, occurredAt, now, settings) {
-    var cat = categorizeParse(result, input, settings);
+    var cat = categorizeParse(result, input, settings, occurredAt);
     return DianaTx.build({
       id: Repo.newId('tx'), now: now, occurred_at: occurredAt,
       account_id: result.account_id, direction: result.direction, type: cat.type || result.type_hint,

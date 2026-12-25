@@ -35,6 +35,20 @@ var DianaCategorize = (function () {
     return !min || amount >= min;
   }
 
+  /**
+   * Owner's rule: money IN of at least salary_auto_min (23,000,000) arriving from the salary window day (20th) up to
+   * and including payday (25th), Jakarta time, is the salary even without a GAJI/SALARY word (BCA only says
+   * "You received IDR … from <name>"). Needs tx.occurred_at; card accounts (refunds) are excluded by the caller.
+   */
+  function isSalaryByAmount(tx, settings) {
+    var min = DianaUtil.toInt(settings.salary_auto_min, 0);
+    if (!min || !tx.occurred_at || (tx.amount || 0) < min) return false;
+    var day = DianaUtil.jktParts(tx.occurred_at).d;
+    var from = DianaUtil.toInt(settings.salary_window_start_day, 20);
+    var to = DianaUtil.toInt(settings.payday_fallback_day, 25);
+    return day >= from && day <= to;
+  }
+
   // Merchant texts that say nothing about the shop (BCA "Financial Diary" categories etc.): never remembered.
   var GENERIC_MERCHANTS = ['PAYMENT', 'PEMBAYARAN', 'ACCOUNT TRANSFER', 'TRANSFER REKENING', 'TRANSFER', 'QRIS',
     'GOPAY', 'OVO', 'DANA', 'SHOPEEPAY', 'TOP UP', 'TOPUP',
@@ -81,6 +95,8 @@ var DianaCategorize = (function () {
       case 'fee': return r('biaya_bank', 'default', 0.9);
       case 'cashback': return r('cashback', 'default', 0.9);
     }
+
+    if (tx.direction === 'in' && tx.type !== 'refund' && !tx.liability && isSalaryByAmount(tx, settings)) return r('gaji', 'salary_rule', 0.9);
 
     var mr = findMerchantRule(tx.merchant_norm, ctx.merchantRules);
     if (mr) {

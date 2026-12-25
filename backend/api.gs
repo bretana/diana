@@ -148,6 +148,7 @@ var Api = (function () {
     } else {
       cat = DianaCategorize.categorize({
         type: direction === 'in' ? 'income' : 'expense', direction: direction, amount: amount,
+        occurred_at: d.occurred_at || DianaUtil.nowIso(), liability: !!Repo.findBy('Accounts', 'id', accountId).is_liability,
         merchant_norm: DianaUtil.normalizeMerchant(d.merchant || ''), text: d.merchant || ''
       }, catCtx(settings));
     }

@@ -148,6 +148,7 @@ var DianaSchema = (function () {
     owner_names: 'YOGA',
     salary_keywords: 'GAJI,SALARY,PAYROLL',
     salary_min_amount: '',
+    salary_auto_min: '23000000',
     salary_window_start_day: '20',
     payday_fallback_day: '25',
     alert_thresholds: '80,100',

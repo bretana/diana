@@ -60,7 +60,7 @@ export async function render(el, ctx, route) {
       <div><b>After a big payment</b><span>Check its category (tax, renovation, family) so the plan counts it as paid.</span></div>
       <div><b>Every Sunday</b><span><a href="#/accounts">Accounts</a> → check each balance against your bank app.</span></div>
       <div><b>After saving</b><span><a href="#/plan">Plan</a> → the goal → <i>Set aside</i>.</span></div>
-      <div><b>Payday</b><span>A new period starts by itself. Budget → <i>Last period</i> shows how the month went.</span></div>
+      <div><b>Payday</b><span>Money in of Rp23M or more between the 20th and the 25th is your salary: it is filed as Salary and a new period starts that day (if no salary came, on the 25th). Budget → <i>Last period</i> shows how the month went.</span></div>
       <div><b>Card bill</b><span>Pay it in full. Interest and late fees show up on Home.</span></div>
     </div>
 

@@ -156,6 +156,20 @@ var DianaCategorize = (function () {
     return !min || amount >= min;
   }
 
+  /**
+   * Owner's rule: money IN of at least salary_auto_min (23,000,000) arriving from the salary window day (20th) up to
+   * and including payday (25th), Jakarta time, is the salary even without a GAJI/SALARY word (BCA only says
+   * "You received IDR … from <name>"). Needs tx.occurred_at; card accounts (refunds) are excluded by the caller.
+   */
+  function isSalaryByAmount(tx, settings) {
+    var min = DianaUtil.toInt(settings.salary_auto_min, 0);
+    if (!min || !tx.occurred_at || (tx.amount || 0) < min) return false;
+    var day = DianaUtil.jktParts(tx.occurred_at).d;
+    var from = DianaUtil.toInt(settings.salary_window_start_day, 20);
+    var to = DianaUtil.toInt(settings.payday_fallback_day, 25);
+    return day >= from && day <= to;
+  }
+
   // Merchant texts that say nothing about the shop (BCA "Financial Diary" categories etc.): never remembered.
   var GENERIC_MERCHANTS = ['PAYMENT', 'PEMBAYARAN', 'ACCOUNT TRANSFER', 'TRANSFER REKENING', 'TRANSFER', 'QRIS',
     'GOPAY', 'OVO', 'DANA', 'SHOPEEPAY', 'TOP UP', 'TOPUP',
@@ -202,6 +216,8 @@ var DianaCategorize = (function () {
       case 'fee': return r('biaya_bank', 'default', 0.9);
       case 'cashback': return r('cashback', 'default', 0.9);
     }
+
+    if (tx.direction === 'in' && tx.type !== 'refund' && !tx.liability && isSalaryByAmount(tx, settings)) return r('gaji', 'salary_rule', 0.9);
 
     var mr = findMerchantRule(tx.merchant_norm, ctx.merchantRules);
     if (mr) {
@@ -1694,6 +1710,7 @@ var DianaSchema = (function () {
     owner_names: 'YOGA',
     salary_keywords: 'GAJI,SALARY,PAYROLL',
     salary_min_amount: '',
+    salary_auto_min: '23000000',
     salary_window_start_day: '20',
     payday_fallback_day: '25',
     alert_thresholds: '80,100',
@@ -2971,6 +2988,7 @@ var Api = (function () {
     } else {
       cat = DianaCategorize.categorize({
         type: direction === 'in' ? 'income' : 'expense', direction: direction, amount: amount,
+        occurred_at: d.occurred_at || DianaUtil.nowIso(), liability: !!Repo.findBy('Accounts', 'id', accountId).is_liability,
         merchant_norm: DianaUtil.normalizeMerchant(d.merchant || ''), text: d.merchant || ''
       }, catCtx(settings));
     }
@@ -3250,7 +3268,7 @@ var Capture = (function () {
     if (result.status === 'success') {
       var pend = DianaMatch.pendingFor(cand, txs, E.pendingMs);
       if (pend) {
-        var cat = Svc.categorizeParse(result, input, E.settings);
+        var cat = Svc.categorizeParse(result, input, E.settings, pend.occurred_at);
         Svc.updateTx(pend.id, {
           status: Svc.statusFor(cat.confidence), category_id: cat.category_id, category_source: cat.category_source,
           confidence: cat.confidence, raw_ids: Svc.appendRaw(pend, raw.id)
@@ -5005,16 +5023,18 @@ var Svc = (function () {
     return confidence >= 0.7 ? 'confirmed' : 'needs_review';
   }
 
-  function categorizeParse(result, input, settings) {
+  function categorizeParse(result, input, settings, occurredAt) {
+    var acc = accountById(result.account_id);
     return DianaCategorize.categorize({
       type: result.type_hint, direction: result.direction, amount: result.amount,
+      occurred_at: occurredAt || '', liability: !!(acc && acc.is_liability),
       merchant_norm: DianaUtil.normalizeMerchant(result.merchant_raw),
       text: fullText(input) + ' ' + (result.bank_category || '')
     }, catCtx(settings));
   }
 
   function buildFromParse(result, input, rawId, occurredAt, now, settings) {
-    var cat = categorizeParse(result, input, settings);
+    var cat = categorizeParse(result, input, settings, occurredAt);
     return DianaTx.build({
       id: Repo.newId('tx'), now: now, occurred_at: occurredAt,
       account_id: result.account_id, direction: result.direction, type: cat.type || result.type_hint,

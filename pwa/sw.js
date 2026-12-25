@@ -1,6 +1,6 @@
 /* Diana service worker: cache app shell agar bisa dibuka offline.
  * API requests (script.google.com) are not touched; offline writes are queued by js/outbox.js. */
-const VERSION = 'diana-shell-v32';
+const VERSION = 'diana-shell-v33';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/api.js', 'js/store.js', 'js/pin.js', 'js/ui.js', 'js/format.js',
