@@ -80,6 +80,7 @@ var ROUTES_ = {
   'template.upsert': { write: true, fn: function (d) { return TxEdit.templateUpsert(d); } },
   'template.test': { fn: function (d) { return TxEdit.templateTest(d); } },
   'raw.reparse': { write: true, fn: function (d) { return TxEdit.rawReparse(d); } },
+  'raw.ignore': { write: true, fn: function (d) { return TxEdit.rawIgnore(d); } },
   'raw.list': { fn: function (d) { return Api.rawList(d); } },
   'parser.test': { fn: function (d) { return Api.parserTest(d); } },
   'account.upsert': { write: true, fn: function (d) { return Api.accountUpsert(d); } },

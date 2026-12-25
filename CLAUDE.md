@@ -187,6 +187,8 @@ The full PRD is with the owner (not in the public repo); ask the owner to paste 
   Balance → Safe to spend formula, Home cards, routine, features (accordions). Update it when features change.
   Morning notification (Web App Version 25, 2026-12-22): "Diana Pagi" automation 07:00 → Dictionary {kind: morning} → Run Diana
   Capture; the server answers `notify` with Home's per-day amount + Safe to spend (`DianaSafe.morning`, read only).
+  Raw Inbox → a failed notification without a tx has "Remove" (`raw.ignore`, Version 26): status `ignored` (row kept), optional
+  word appended to settings `ignore_words` (≥4 letters; ignore words run BEFORE templates, so only ad-only words).
   Compact Home (owner, 2026-12-22: "too busy"): no Balance / Safe / Set aside cards; Safe to spend is one tappable line inside the
   black hero card (→ breakdown); notices show 2 + "more"; Budgets top 3 by % used; Recent 5; no Insights link (More). Keep How it works in sync.
   Budget keeps the chosen period in the address (`#/budget/P2026-11`); redraws after an edit keep the scroll position.

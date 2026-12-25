@@ -74,11 +74,27 @@ export async function render(el, ctx, route) {
       <details style="margin-top:10px"><summary class="small muted">Parser result (JSON)</summary><pre class="raw">${esc(JSON.stringify(pr, null, 2))}</pre></details>
       <div class="btn-row">${r.transaction_id ? '<button class="btn secondary" id="rr">Read again</button>' : '<button class="btn secondary" id="rp">Re-parse</button>'}<button class="btn secondary" id="tpl">Make template</button></div>
       ${r.transaction_id ? '<p class="small muted">Read again: replaces the transaction it made (wrong amount or in/out) with a fresh reading. Not for transactions you already edited.</p>' : ''}
+      ${!r.transaction_id && r.parse_status !== 'ignored' ? `<h2 class="section">Not a transaction?</h2>
+        <div class="card">
+          <p class="small muted" style="margin:0 0 10px">An ad or promo with an amount in it. Remove takes it off Failed and the Home warning (it stays under Ignored).</p>
+          <label class="field"><span>Also ignore future notifications containing (optional)</span>
+            <input class="input" id="igw" placeholder="e.g. Pake OVO min." autocomplete="off"></label>
+          <p class="small muted" style="margin:6px 0 0">Pick words only ads use, never words a real payment could have.</p>
+          <div class="btn-row"><button class="btn danger" id="ign">Remove</button></div>
+        </div>` : ''}
       <div class="btn-row"><button class="btn secondary" data-close>Close</button></div>`);
     $('#tpl', s.el).addEventListener('click', () => {
       sessionStorage.setItem('diana.parserDraft', JSON.stringify({ source_app: r.source_app, body: [r.title, r.body].filter(Boolean).join('\n') }));
       s.close();
       location.hash = '#/parser';
+    });
+    $('#ign', s.el)?.addEventListener('click', async () => {
+      try {
+        const res = await api('raw.ignore', { id: r.id, word: $('#igw', s.el).value.trim() });
+        s.close();
+        changed(res.word_added ? `Removed · "${res.word_added}" will be ignored from now on` : 'Removed');
+        load();
+      } catch (e) { toast(errorText(e)); }
     });
     for (const [sel, force] of [['#rp', false], ['#rr', true]]) {
       const b = $(sel, s.el);

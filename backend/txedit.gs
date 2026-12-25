@@ -396,7 +396,36 @@ var TxEdit = (function () {
     return { data: { count: out.length, items: out } };
   }
 
+  /**
+   * Remove a notification that is not a transaction (an ad with an amount in it): it becomes `ignored`, leaves the
+   * Failed list and the Home warning. The row stays in the sheet (Raw Inbox → Ignored) as the record of what arrived.
+   * Optional d.word: also ignore future notifications containing it (added to settings.ignore_words).
+   */
+  function rawIgnore(d) {
+    var raw = Repo.findBy('RawNotifications', 'id', String(d.id || ''));
+    if (!raw) throw Repo.userError('not_found');
+    if (raw.transaction_id) throw Repo.userError('raw_has_tx');
+    var pr = {};
+    try { pr = JSON.parse(raw.parse_result_json || '{}') || {}; } catch (e) { pr = {}; }
+    pr.reason = 'removed by you';
+    Repo.update('RawNotifications', raw.id, { parse_status: 'ignored', parse_result_json: JSON.stringify(pr) });
+    Repo.audit('user', 'raw', raw.id, 'ignore', { parse_status: raw.parse_status }, { parse_status: 'ignored' });
+    var word = String(d.word || '').replace(/,/g, ' ').trim();
+    var added = false;
+    if (word) {
+      if (word.length < 4) throw Repo.userError('word_too_short');
+      var words = DianaUtil.splitList(Repo.settings().ignore_words || DianaSchema.seed.settings.ignore_words);
+      if (!words.some(function (w) { return w.toLowerCase() === word.toLowerCase(); })) {
+        words.push(word);
+        Repo.setSetting('ignore_words', words.join(','));
+        added = true;
+      }
+    }
+    return { data: { id: raw.id, parse_status: 'ignored', word_added: added ? word : '' } };
+  }
+
   return {
+    rawIgnore: rawIgnore,
     get: get, update: update, voidTx: voidTx, split: split, merge: merge, unmerge: unmerge, link: link,
     reviewList: reviewList, reviewSweep: reviewSweep, ruleList: ruleList, ruleUpsert: ruleUpsert, ruleDelete: ruleDelete,
     templateList: templateList, templateUpsert: templateUpsert, templateTest: templateTest, rawReparse: rawReparse

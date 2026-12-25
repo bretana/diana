@@ -19,6 +19,8 @@ const MESSAGES = {
   invalid_balance: 'Invalid balance.',
   not_found: 'Not found (maybe already changed). Pull to refresh.',
   tx_void: 'This transaction is void.',
+  raw_has_tx: 'This notification made a transaction: delete the transaction instead.',
+  word_too_short: 'Use at least 4 letters, so real transactions are not ignored by mistake.',
   reread_edited: 'You already edited this transaction (or it is linked), so it is kept. Fix it in its detail screen.',
   cannot_link: 'This transaction is already linked.',
   invalid_date: 'Invalid date.',

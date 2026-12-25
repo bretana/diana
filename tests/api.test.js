@@ -875,3 +875,24 @@ test('Morning automation: capture {kind: morning} answers with a notification, w
   assert.match(r.notify, /Safe to spend/);
   assert.equal(gas.call('tx.list', {}).data.total, before);
 });
+
+test('raw.ignore: an ad with an amount leaves Failed (and the Home warning); optional word ignores the next one', () => {
+  const gas = fresh();
+  const ad = { source_app: 'OVO', title: 'Bonus Rp5.000 buat kamu! 🎉', body: 'Pake OVO min. Rp5.000 sesering mungkin, dapetin hadiah!' };
+  gas.post({ key: gas.key, action: 'capture', data: JSON.stringify(Object.assign({ received_at: new Date().toISOString() }, ad)) });
+  const failed = gas.call('raw.list', { status: 'failed' }).data.items;
+  assert.equal(failed.length, 1);
+  assert.equal(gas.call('raw.ignore', { id: failed[0].id, word: 'ab' }).error, 'word_too_short');
+  const r = gas.call('raw.ignore', { id: failed[0].id, word: 'sesering mungkin' });
+  assert.equal(r.ok, true);
+  assert.equal(r.data.word_added, 'sesering mungkin');
+  assert.equal(gas.call('raw.list', { status: 'failed' }).data.items.length, 0);
+  assert.equal(gas.call('bootstrap', { fresh: true }).data.counts.raw_failed_7d, 0);
+  // the next copy of the ad is ignored on arrival
+  gas.post({ key: gas.key, action: 'capture', data: JSON.stringify(Object.assign({ received_at: new Date().toISOString() }, ad, { title: 'Bonus lagi Rp5.000' })) });
+  assert.equal(gas.call('raw.list', { status: 'failed' }).data.items.length, 0);
+  // a notification that made a transaction can't be removed here
+  gas.post({ key: gas.key, action: 'capture', data: JSON.stringify({ source_app: 'myBCA', title: 'Financial Diary', body: 'You spent IDR 25,000.00 at Food & Beverage.', received_at: new Date().toISOString() }) });
+  const parsed = gas.call('raw.list', { status: 'parsed' }).data.items[0];
+  assert.equal(gas.call('raw.ignore', { id: parsed.id }).error, 'raw_has_tx');
+});
